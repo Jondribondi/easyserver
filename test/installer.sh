@@ -34,6 +34,13 @@ case "$*" in
 esac
 D
 chmod +x "$T/state/docker"
+# The test starts on a computer without Docker, so a real one is hidden, and can never be touched.
+clean="" n=0; IFS=: read -ra dirs <<<"$PATH"
+for d in "${dirs[@]}"; do
+  if [ -e "$d/docker" ] || [ -e "$d/nvidia-smi" ]; then n=$((n+1)); mkdir "$T/sys$n"; ln -s "$d"/* "$T/sys$n/"; rm -f "$T/sys$n/docker" "$T/sys$n/nvidia-smi"; d="$T/sys$n"; fi
+  clean="$clean:$d"
+done
+PATH="${clean#:}"
 export S="$T/state" B="$T/bin" PATH="$T/bin:$PATH" EASYSERVER_TEST_ROOT="$T/root" EASYSERVER_WAIT=1
 is() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; bad=$((bad+1)); fi; }
 os() { mkdir -p "$T/root/etc"; printf '%b' "$1" > "$T/root/etc/os-release"; }
