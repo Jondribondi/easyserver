@@ -1,0 +1,32 @@
+services:
+  paperless:
+    image: ghcr.io/paperless-ngx/paperless-ngx:latest
+    container_name: paperless
+    restart: unless-stopped
+    environment:
+      USERMAP_UID: ${PUID}
+      USERMAP_GID: ${PGID}
+      PAPERLESS_TIME_ZONE: ${TZ}
+      PAPERLESS_REDIS: redis://paperless-redis:6379
+      PAPERLESS_SECRET_KEY: ${SECRET}
+      PAPERLESS_ADMIN_USER: admin
+      PAPERLESS_ADMIN_PASSWORD: ${ADMIN_PASS}
+    ports:
+      - "${PORT}:8000"
+    volumes:
+      - ${DATA}/data:/usr/src/paperless/data
+      - ${DATA}/documents:/usr/src/paperless/media
+      - ${DATA}/export:/usr/src/paperless/export
+      - ${DATA}/inbox:/usr/src/paperless/consume
+    depends_on: [paperless-redis]
+    networks: [default, apps]
+  paperless-redis:
+    image: valkey/valkey:9
+    container_name: paperless-redis
+    restart: unless-stopped
+
+networks:
+  default:
+  apps:
+    name: easyserver-apps
+    external: true

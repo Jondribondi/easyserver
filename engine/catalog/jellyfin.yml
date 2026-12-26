@@ -1,0 +1,21 @@
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    environment:
+      TZ: ${TZ}
+    ports:
+      - "${PORT}:8096"
+    volumes:
+      - ${DATA}/config:/config
+      - ${DATA}/cache:/cache
+      - ${MEDIA}:/media
+    networks: [default, apps]
+
+networks:
+  default:
+  apps:
+    name: easyserver-apps
+    external: true

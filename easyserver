@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# The "easyserver" command, for when the site itself cannot help.
+set -euo pipefail
+ROOT="${EASYSERVER_TEST_ROOT:-}"
+DIR="$ROOT/opt/easyserver"
+help() {
+  cat <<'TXT'
+sudo easyserver status      is it running, and at which address
+sudo easyserver code        show the code for the setup page
+sudo easyserver password    forgot the password? get a code to choose a new one
+sudo easyserver update      get the newest version
+sudo easyserver restart     restart the site (your apps keep running)
+sudo easyserver logs        show the last messages
+sudo easyserver unlock      open the site and apps to your home network again
+sudo easyserver uninstall   remove EasyServer (your apps and files stay)
+TXT
+}
+case "${1:-help}" in help|-h|--help) help; exit 0 ;; esac
+[ "$(id -u)" = 0 ] || { echo "Please use sudo:  sudo easyserver ${1:-}"; exit 1; }
+[ -f "$DIR/docker-compose.yml" ] || { echo "EasyServer is not installed here."; exit 1; }
+port="$(sed -n 's/^ES_PORT=//p' "$DIR/.env")"
+address="http://$(hostname -I 2>/dev/null | awk '{print $1}'):$port"
+locked() { [ -f "$DIR/run/locked" ]; }
+tail_ip() { docker exec easyserver-tailscale tailscale ip -4 2>/dev/null | head -1 || true; }
+if locked; then t="$(tail_ip)"; address="http://${t:-ITS-TAILSCALE-ADDRESS}:$port (locked: only through Tailscale)"; fi
+# The guard sees within seconds that the file is gone. A fresh start does the same if it was stuck.
+unlock() { rm -f "$DIR/run/locked"; docker restart -t 3 easyserver-guard >/dev/null 2>&1 || true; sleep 3; }
+dc() { docker compose --project-directory "$DIR" "$@"; }
+
+case "$1" in
+  status)
+    for c in easyserver easyserver-agent easyserver-engine; do printf '%-18s %s\n' "$c" "$(docker inspect -f '{{.State.Status}}' "$c" 2>/dev/null || echo missing)"; done
+    if curl -fsS -m 5 "http://127.0.0.1:$port/api/hello" >/dev/null 2>&1; then echo "The site answers: $address"; else echo "The site does not answer. Try:  sudo easyserver restart"; exit 1; fi ;;
+  code)
+    if [ -f "$DIR/data/setup-code" ]; then echo "Code: $(cat "$DIR/data/setup-code")"; echo "Open: $address"
+    else echo "Setup is already done. Forgot the password? Run:  sudo easyserver password"; fi ;;
+  password)
+    c=""
+    while [ "${#c}" -lt 8 ]; do c="$c$(head -c 64 /dev/urandom | LC_ALL=C tr -dc 'ABCDEFGHJKMNPQRSTUVWXYZ23456789')"; done
+    (umask 077; printf '%s-%s\n' "${c:0:4}" "${c:4:4}" > "$DIR/data/setup-code")
+    chown --reference="$DIR/data" "$DIR/data/setup-code"
+    echo "Open $address"
+    if [ -f "$DIR/data/auth.json" ]; then echo 'Press "Forgot the password?" and type this code:'; else echo "Type this code:"; fi
+    echo; echo "    $(cat "$DIR/data/setup-code")"; echo ;;
+  restart) dc up -d --force-recreate >/dev/null 2>&1; echo "Restarted: $address" ;;
+  update) EASYSERVER_SOURCE="$(cat "$DIR/app/SOURCE")" exec bash "$DIR/app/get.sh" update ;;
+  update-from-site) # started by systemd when somebody presses the Update button
+    rm -f "$DIR/run/update-wanted"
+    note() { # state, message
+      printf '{ "state": "%s", "at": %s, "from": "%s", "to": "%s", "text": "%s" }\n' "$1" "$(date +%s)" "$from" "$(cat "$DIR/app/VERSION")" "$(printf %s "$2" | tr -d '"\\' | tr -c '[:print:]' ' ' | cut -c1-300)" > "$DIR/run/update.tmp"
+      chmod 644 "$DIR/run/update.tmp"; mv -f "$DIR/run/update.tmp" "$DIR/run/update.json"
+    }
+    from="$(cat "$DIR/app/VERSION")"; note working ""
+    if said="$(EASYSERVER_SOURCE="$(cat "$DIR/app/SOURCE")" bash "$DIR/app/get.sh" update 2>&1)"; then note done ""; echo "$said"
+    else note failed "$(grep -v '^ *$' <<<"$said" | tail -1)"; echo "$said"; exit 1; fi ;;
+  restart-server) # started by systemd when somebody presses the Restart button
+    # The note goes away first, and an old one does not count. So the server can never restart again and again.
+    at="$(cat "$DIR/run/restart-wanted")"; rm "$DIR/run/restart-wanted"
+    if [ $(( $(date +%s) - ${at:-0} )) -gt 60 ]; then echo "This note is too old, so nothing happens."; exit 0; fi
+    sleep 3; systemctl reboot ;;
+  logs) dc logs --tail 60 ;;
+  unlock)
+    if ! locked; then echo "It is not locked: $address"; exit 0; fi
+    unlock; echo "Open to your home network again: http://$(hostname -I 2>/dev/null | awk '{print $1}'):$port" ;;
+  uninstall)
+    read -rp "Remove EasyServer? Your apps and their files stay. Its Tailscale connection stops, and the apps open to your home network. Type yes: " a
+    [ "$a" = yes ] || { echo "Nothing was removed."; exit 0; }
+    if locked; then unlock; fi
+    docker rm -f easyserver-guard easyserver-tailscale >/dev/null 2>&1 || true
+    systemctl disable --now easyserver-update.path easyserver-restart.path >/dev/null 2>&1 || true
+    rm -f "$ROOT"/etc/systemd/system/easyserver-{update,restart}.{path,service}; systemctl daemon-reload >/dev/null 2>&1 || true
+    dc down >/dev/null 2>&1
+    if command -v ufw >/dev/null; then for n in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10; do ufw delete allow from "$n" to any port "$port" proto tcp >/dev/null 2>&1 || true; done; fi
+    rm -rf "${DIR:?}/app" "${DIR:?}/run" "${DIR:?}/docker-compose.yml" "${DIR:?}/.env"
+    rm -f "$ROOT/usr/local/bin/easyserver"
+    docker image ls -q easyserver-engine 2>/dev/null | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
+    echo "Removed. Your apps keep running. Your settings are still in $DIR/data and the setup of your apps in $DIR/apps." ;;
+  *) help; exit 1 ;;
+esac

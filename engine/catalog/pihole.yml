@@ -1,0 +1,22 @@
+services:
+  pihole:
+    image: pihole/pihole:latest
+    container_name: pihole
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      FTLCONF_webserver_api_password: ${ADMIN_PASS}
+      FTLCONF_dns_listeningMode: ALL
+    ports:
+      - "${LAN_IP}:53:53/tcp"
+      - "${LAN_IP}:53:53/udp"
+      - "${PORT}:80"
+    volumes:
+      - ${DATA}/config:/etc/pihole
+    networks: [default, apps]
+
+networks:
+  default:
+  apps:
+    name: easyserver-apps
+    external: true

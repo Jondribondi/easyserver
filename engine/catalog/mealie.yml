@@ -1,0 +1,21 @@
+services:
+  mealie:
+    image: ghcr.io/mealie-recipes/mealie:latest
+    container_name: mealie
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      PUID: ${PUID}
+      PGID: ${PGID}
+      ALLOW_SIGNUP: "false"
+    ports:
+      - "${PORT}:9000"
+    volumes:
+      - ${DATA}/data:/app/data
+    networks: [default, apps]
+
+networks:
+  default:
+  apps:
+    name: easyserver-apps
+    external: true

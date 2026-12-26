@@ -1,0 +1,24 @@
+services:
+  syncthing:
+    image: lscr.io/linuxserver/syncthing:latest
+    container_name: syncthing
+    restart: unless-stopped
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+    ports:
+      - "${PORT}:8384"
+      - "22000:22000"
+      - "22000:22000/udp"
+      - "21027:21027/udp"
+    volumes:
+      - ${DATA}/config:/config
+      - ${DATA}/files:/data
+    networks: [default, apps]
+
+networks:
+  default:
+  apps:
+    name: easyserver-apps
+    external: true

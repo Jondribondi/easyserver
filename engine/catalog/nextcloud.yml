@@ -1,0 +1,40 @@
+services:
+  nextcloud:
+    image: nextcloud:stable
+    container_name: nextcloud
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      MYSQL_HOST: nextcloud-db
+      MYSQL_DATABASE: nextcloud
+      MYSQL_USER: nextcloud
+      MYSQL_PASSWORD: ${DB_PASS}
+      NEXTCLOUD_ADMIN_USER: admin
+      NEXTCLOUD_ADMIN_PASSWORD: ${ADMIN_PASS}
+      NEXTCLOUD_TRUSTED_DOMAINS: "*"
+      PHP_UPLOAD_LIMIT: 10G
+    ports:
+      - "${PORT}:80"
+    volumes:
+      - ${DATA}/files:/var/www/html
+    depends_on: [nextcloud-db]
+    networks: [default, apps]
+  nextcloud-db:
+    image: mariadb:11.4
+    container_name: nextcloud-db
+    restart: unless-stopped
+    command: --transaction-isolation=READ-COMMITTED
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      MARIADB_AUTO_UPGRADE: "1"
+      MARIADB_DATABASE: nextcloud
+      MARIADB_USER: nextcloud
+      MARIADB_PASSWORD: ${DB_PASS}
+    volumes:
+      - ${DATA}/database:/var/lib/mysql
+
+networks:
+  default:
+  apps:
+    name: easyserver-apps
+    external: true

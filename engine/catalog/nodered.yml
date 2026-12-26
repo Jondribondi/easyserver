@@ -1,0 +1,18 @@
+services:
+  nodered:
+    image: nodered/node-red:latest
+    container_name: nodered
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+    ports:
+      - "${PORT}:1880"
+    volumes:
+      - ${DATA}/data:/data
+    networks: [default, apps]
+
+networks:
+  default:
+  apps:
+    name: easyserver-apps
+    external: true

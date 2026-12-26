@@ -1,0 +1,14 @@
+services:
+  ittools:
+    image: corentinth/it-tools:latest
+    container_name: ittools
+    restart: unless-stopped
+    ports:
+      - "${PORT}:80"
+    networks: [default, apps]
+
+networks:
+  default:
+  apps:
+    name: easyserver-apps
+    external: true

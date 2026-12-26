@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>EasyServer</title>
+<link rel="icon" href="/icon.svg">
+<script src="/look.js"></script>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="gate" class="gate" hidden></main>
+<div id="app" hidden>
+  <header class="top">
+    <a class="brand" href="#home"><img src="/icon.svg" alt="" width="32" height="32"><span id="brand">EasyServer</span></a>
+    <nav><a href="#apps">Apps</a><a href="#running">Running</a><a href="#settings">Settings</a></nav>
+    <button id="logout" class="plain">Sign out</button>
+  </header>
+  <main id="front">
+    <section id="home"><h1 id="hello"></h1><p id="line" class="lead"></p><div id="gauges" class="gauges"></div></section>
+    <section id="now" hidden><div class="bar"><h2>Now</h2></div><div id="nowList" class="box"></div></section>
+    <section id="apps"><div class="bar"><h2>Apps</h2><button id="addApps" class="main">Add apps</button><button id="addLink">Add a link</button><button id="edit" class="plain" aria-pressed="false">Manage</button></div><div id="news"></div><div id="grid"></div></section>
+    <section id="running"><div class="bar"><h2>Running on this server</h2></div><div id="table" class="box scroll"></div></section>
+  </main>
+  <main id="store" hidden></main>
+  <main id="set" hidden><nav id="parts" aria-label="Settings"></nav><div id="part"></div></main>
+</div>
+<dialog id="dlg"></dialog>
+<script src="/app.js"></script>
+<script src="/settings.js"></script>
+</body>
+</html>

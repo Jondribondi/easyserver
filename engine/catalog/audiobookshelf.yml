@@ -1,0 +1,21 @@
+services:
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:latest
+    container_name: audiobookshelf
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+    ports:
+      - "${PORT}:80"
+    volumes:
+      - ${DATA}/config:/config
+      - ${DATA}/metadata:/metadata
+      - ${MEDIA}/audiobooks:/audiobooks
+      - ${MEDIA}/podcasts:/podcasts
+    networks: [default, apps]
+
+networks:
+  default:
+  apps:
+    name: easyserver-apps
+    external: true

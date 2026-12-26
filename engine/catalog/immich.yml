@@ -1,0 +1,48 @@
+services:
+  immich:
+    image: ghcr.io/immich-app/immich-server:v4
+    container_name: immich
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      DB_HOSTNAME: immich-db
+      DB_USERNAME: postgres
+      DB_PASSWORD: ${DB_PASS}
+      DB_DATABASE_NAME: immich
+      REDIS_HOSTNAME: immich-redis
+      IMMICH_MACHINE_LEARNING_URL: http://immich-ai:3003
+    ports:
+      - "${PORT}:2283"
+    volumes:
+      - ${DATA}/photos:/data
+      - ${DATA}/cache:/cache
+    depends_on: [immich-redis, immich-db]
+    networks: [default, apps]
+  immich-ai:
+    image: ghcr.io/immich-app/immich-machine-learning:v4
+    container_name: immich-ai
+    restart: unless-stopped
+    volumes:
+      - ${DATA}/ai:/cache
+  immich-redis:
+    image: valkey/valkey:9
+    container_name: immich-redis
+    restart: unless-stopped
+  immich-db:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+    container_name: immich-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASS}
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes:
+      - ${DATA}/database:/var/lib/postgresql/data
+    shm_size: 128mb
+
+networks:
+  default:
+  apps:
+    name: easyserver-apps
+    external: true
