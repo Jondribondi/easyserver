@@ -12,14 +12,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22 }
       - run: node test/site.mjs
-      - run: node test/apps.mjs
-      - run: node test/settings.mjs backup
-      - run: node test/settings.mjs phone
-      - run: node test/settings.mjs signs
+      # The part that installs apps runs as root, also in real use, because it gives folders to the right owner.
+      - run: sudo "$(which node)" test/apps.mjs
+      - run: sudo "$(which node)" test/settings.mjs backup
+      - run: sudo "$(which node)" test/settings.mjs phone
+      - run: sudo "$(which node)" test/settings.mjs signs
       - run: bash test/installer.sh
       - run: bash test/get.sh
   release:
@@ -29,7 +30,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: bash tools/release.sh "$GITHUB_REF_NAME"
       - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "EasyServer ${GITHUB_REF_NAME#v}" --notes-file dist/notes.md dist/easyserver.tar.gz dist/latest.json dist/get.sh
         env:

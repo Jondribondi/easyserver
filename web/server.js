@@ -325,7 +325,7 @@ const open = { // no sign-in needed
   'POST code': async (req, b) => {
     checkCode(req, b.code);
     if (auth) return { reset: true };
-    if (!live.stats) await poll();
+    if (!disks().length) await poll(); // right after the start, the disks may not be known yet
     return { reset: false, host: live.stats ? live.stats.host : os.hostname(), timezone: live.stats ? live.stats.timezone : '', disks: disks() };
   },
   'POST finish': async (req, b, head) => {
