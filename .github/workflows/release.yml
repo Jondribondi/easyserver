@@ -15,18 +15,18 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with: { node-version: 22 }
-      - run: node test/site.mjs
-      - run: node test/media.mjs
-      - run: node test/vpn.mjs
-      - run: node test/space.mjs
-      - run: node test/move.mjs
+      - run: bash test/run.sh node test/site.mjs
+      - run: bash test/run.sh node test/media.mjs
+      - run: bash test/run.sh node test/vpn.mjs
+      - run: bash test/run.sh node test/space.mjs
+      - run: bash test/run.sh node test/move.mjs
       # The part that installs apps runs as root, also in real use, because it gives folders to the right owner.
-      - run: sudo "$(which node)" test/apps.mjs
-      - run: sudo "$(which node)" test/settings.mjs backup
-      - run: sudo "$(which node)" test/settings.mjs phone
-      - run: sudo "$(which node)" test/settings.mjs signs
-      - run: bash test/installer.sh
-      - run: bash test/get.sh
+      - run: bash test/run.sh sudo "$(which node)" test/apps.mjs
+      - run: bash test/run.sh sudo "$(which node)" test/settings.mjs backup
+      - run: bash test/run.sh sudo "$(which node)" test/settings.mjs phone
+      - run: bash test/run.sh sudo "$(which node)" test/settings.mjs signs
+      - run: bash test/run.sh bash test/installer.sh
+      - run: bash test/run.sh bash test/get.sh
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test
