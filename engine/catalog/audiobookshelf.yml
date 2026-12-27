@@ -3,6 +3,8 @@ services:
     image: ghcr.io/advplyr/audiobookshelf:latest
     container_name: audiobookshelf
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    user: "${PUID}:${PGID}"
     environment:
       TZ: ${TZ}
     ports:

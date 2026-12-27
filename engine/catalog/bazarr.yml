@@ -3,16 +3,17 @@ services:
     image: lscr.io/linuxserver/bazarr:latest
     container_name: bazarr
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
       PUID: ${PUID}
       PGID: ${PGID}
+      UMASK: "002"
       TZ: ${TZ}
     ports:
       - "${PORT}:6767"
     volumes:
       - ${DATA}/config:/config
-      - ${MEDIA}/movies:/movies
-      - ${MEDIA}/series:/series
+      - ${MEDIA}:/media
     networks: [default, apps]
 
 networks:

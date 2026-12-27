@@ -3,6 +3,7 @@ services:
     image: ghcr.io/paperless-ngx/paperless-ngx:latest
     container_name: paperless
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
       USERMAP_UID: ${PUID}
       USERMAP_GID: ${PGID}
@@ -24,6 +25,7 @@ services:
     image: valkey/valkey:9
     container_name: paperless-redis
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
 
 networks:
   default:

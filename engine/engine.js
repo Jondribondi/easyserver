@@ -20,7 +20,9 @@ const SPEED = Number(process.env.TEST_SPEED || 1); // tests only
 const NETWORK = 'easyserver-apps';
 const LIST = JSON.parse(fs.readFileSync(path.join(__dirname, 'catalog', 'list.json'), 'utf8'));
 const byId = new Map(LIST.apps.map((a) => [a.id, a]));
-const parts = (a) => a.parts || [a.id];
+const parts = (a) => [...(a.parts || [a.id]), ...(vpnFor(a.id) ? [a.id + '-vpn'] : [])];
+// An app that goes through a VPN has a second setup file, with the VPN in it. Its values say which one it is.
+const vpnFor = (id) => fs.existsSync(path.join(__dirname, 'catalog', id + '.vpn.yml')) && !!envOf(id).VPN_KIND;
 const KEPT = path.join(APPS, '.kept'); // passwords of removed apps whose files stayed
 fs.mkdirSync(KEPT, { recursive: true, mode: 0o700 });
 
@@ -53,6 +55,7 @@ function plain(e) {
   if (e instanceof Say) return e.message;
   const m = String(e.message);
   if (/no space left/i.test(m)) return 'The system disk is full.';
+  if (/dependency failed to start: container \S+-vpn/.test(m)) return 'The VPN does not connect, so this app stays off. Look at the VPN step under Settings, Media server.';
   if (/toomanyrequests|rate limit/i.test(m)) return 'The download site asks to wait, because this address downloaded a lot. Try again in an hour.';
   if (/no such host|i\/o timeout|network is unreachable|connection refused|TLS handshake|temporary failure/i.test(m)) return 'The download failed. Check that the server has internet, then try again.';
   const image = /failed to resolve reference "(?:docker\.io\/)?([^"]+)"[^]*not found/i.exec(m);
@@ -87,9 +90,9 @@ async function free(port, taken) {
   const l = await canListen(port);
   return l === null ? !(await answers(lanAddress(), port)) : l; // low ports may not be tried, so ask instead
 }
-async function choosePort(app, before) {
+async function choosePort(app, before, more = []) {
   // Apps that are switched off still own their port.
-  const taken = new Set(installed().filter((i) => i !== app.id).flatMap((i) => [info(i).port, ...(byId.get(i).also || [])]));
+  const taken = new Set(installed().filter((i) => i !== app.id).flatMap((i) => [info(i).port, ...(byId.get(i).also || [])]).concat(more));
   for (const p of app.also || []) if (!(await free(p, taken))) throw new Say(`${app.name} needs port ${p}, but something else on this server uses it.`);
   if (app.fixed) { if (await free(app.port, taken)) return app.port; throw new Say(`${app.name} needs port ${app.port}, but something else on this server uses it.`); }
   const all = [before, ...Array.from({ length: 30 }, (_, i) => app.port + i)].filter(Boolean);
@@ -118,17 +121,28 @@ function makeFolder(p, owner) {
   const full = onHost(p);
   if (fs.existsSync(full)) return;
   fs.mkdirSync(full, { recursive: true, mode: 0o755 });
-  if (owner !== 'root' && process.platform !== 'win32') { fs.chmodSync(full, 0o775); fs.chownSync(full, owner === 'user' ? UID : Number(owner), owner === 'user' ? GID : Number(owner)); }
+  if (owner !== 'root' && process.platform !== 'win32') { fs.chmodSync(full, 0o2775); fs.chownSync(full, owner === 'user' ? UID : Number(owner), owner === 'user' ? GID : Number(owner)); }
+}
+// Puts a hidden file in a folder of the user that has nothing in it.
+function notEmpty(p) {
+  const full = onHost(p); if (!fs.existsSync(full) || fs.readdirSync(full).length) return;
+  fs.writeFileSync(path.join(full, '.keep'), ''); if (process.platform !== 'win32') fs.chownSync(path.join(full, '.keep'), UID, GID);
 }
 const quote = (v) => `'${String(v).replace(/'/g, '')}'`;
 const envOf = (id) => { const o = {}; try { for (const l of fs.readFileSync(path.join(dirOf(id), '.env'), 'utf8').split('\n')) { const m = /^(\w+)='?(.*?)'?$/.exec(l); if (m) o[m[1]] = m[2]; } } catch { /* none */ } return o; };
+// Adds values to the .env file of an app, or changes them.
+function addEnv(id, o) {
+  const f = path.join(dirOf(id), '.env'); let t = fs.readFileSync(f, 'utf8');
+  for (const [k, v] of Object.entries(o)) t = t.split('\n').filter((l) => l && !l.startsWith(k + '=')).join('\n') + `\n${k}=${quote(v)}\n`;
+  fs.writeFileSync(f + '.tmp', t, { mode: 0o600 }); fs.renameSync(f + '.tmp', f);
+}
 
 // ---------- Editing the setup file ----------
 const FILES = ['docker-compose.yml', '.env'];
 const HISTORY = 10;
 const readFiles = (dir) => ({ yml: fs.readFileSync(path.join(dir, FILES[0]), 'utf8'), env: fs.readFileSync(path.join(dir, FILES[1]), 'utf8') });
 const writeFiles = (dir, f) => { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(dir, FILES[0]), f.yml, { mode: 0o600 }); fs.writeFileSync(path.join(dir, FILES[1]), f.env, { mode: 0o600 }); };
-const original = (id) => fs.readFileSync(path.join(__dirname, 'catalog', id + '.yml'), 'utf8');
+const original = (id) => fs.readFileSync(path.join(__dirname, 'catalog', id + (vpnFor(id) ? '.vpn.yml' : '.yml')), 'utf8');
 const stamp = (f) => crypto.createHash('sha256').update(f.yml + '\0' + f.env).digest('hex').slice(0, 16);
 const oldDir = (id) => path.join(dirOf(id), 'history');
 const olds = (id) => { try { return fs.readdirSync(oldDir(id)).filter((x) => /^\d+$/.test(x)).sort((a, b) => b - a); } catch { return []; } };
@@ -234,7 +248,7 @@ async function portsOf(id) {
   } catch (e) { console.error('ports of', id, e.message); }
   return [...out].sort();
 }
-const safe = require('./tailscale.js')({ docker, Say, plain, sleep, APPS, HOST, RUN: process.env.RUN_DIR || path.dirname(SOCKET), OWN_PORT, LIST, installed, portsOf });
+const safe = require('./tailscale.js')({ docker, Say, plain, sleep, APPS, HOST, RUN: process.env.RUN_DIR || path.dirname(SOCKET), OWN_PORT, LIST, installed, portsOf, more: () => (names.web() ? ['tcp 80'] : []) });
 
 // ---------- The work ----------
 const network = () => docker(['network', 'inspect', NETWORK]).catch(() => docker(['network', 'create', NETWORK]));
@@ -258,6 +272,7 @@ async function install(job) {
   const port = await choosePort(app, kept && kept.port);
   const env = { PORT: port, PUID: UID, PGID: GID, TZ: job.timezone, DATA, MEDIA };
   if (app.lan) env.LAN_IP = lanAddress();
+  if (old && secrets.MEDIA_PASS) env.MEDIA_PASS = secrets.MEDIA_PASS;
   for (const s of app.secrets || []) env[s] = secrets[s] || crypto.randomBytes(24).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 20);
 
   const dir = dirOf(app.id);
@@ -276,7 +291,7 @@ async function install(job) {
     await safe.fence();
     await compose(app.id, ['up', '-d'], 10);
   } catch (e) { await undo(app.id); throw e; }
-  setInfo(app.id, { id: app.id, port, files, state: 'installed' });
+  setInfo(app.id, { id: app.id, port, files, state: 'installed' }); done(app.id);
   fs.rmSync(path.join(KEPT, app.id + '.json'), { force: true });
   job.step = 'Waiting for its page';
   await waitFor(app, port);
@@ -296,9 +311,15 @@ async function undo(id) {
 }
 function keep(id, i) {
   const env = envOf(id);
-  save(path.join(KEPT, id + '.json'), { files: i.files, port: i.port, secrets: Object.fromEntries((byId.get(id).secrets || []).map((s) => [s, env[s]])) });
+  save(path.join(KEPT, id + '.json'), { files: i.files, port: i.port, secrets: Object.fromEntries([...(byId.get(id).secrets || []), ...(env.MEDIA_PASS ? ['MEDIA_PASS'] : [])].map((s) => [s, env[s]])) });
 }
 const must = (id) => { const i = info(id); if (!i) throw new Say('This app is not installed.'); return i; };
+// The newest setup of an app, unless the owner changed it.
+const fresh = (id) => { if (!info(id).edited) fs.writeFileSync(path.join(dirOf(id), 'docker-compose.yml'), original(id), { mode: 0o600 }); };
+// When each app got its newest version, so the site can say that it is time again.
+const DONE = path.join(APPS, '.updated.json');
+const done = (id) => save(DONE, { ...readJson(DONE), [id]: Date.now() });
+const doneAt = (id) => (readJson(DONE) || {})[id] || Math.round(fs.statSync(path.join(dirOf(id), 'easyserver.json')).mtimeMs);
 const WORK = {
   install,
   async edit(job) {
@@ -320,6 +341,7 @@ const WORK = {
     const last = olds(job.id)[0];
     if (!last) throw new Say('There is no earlier setup.');
     const from = path.join(oldDir(job.id), last), f = readFiles(from);
+    if (vpnFor(job.id) && !envText(f.env).VPN_KIND) throw new Say('The earlier setup has no VPN. Switch the VPN off first, under Settings, Media server.');
     const { config } = await understand(job.id, f);
     writeFiles(dirOf(job.id), f); fs.rmSync(from, { recursive: true, force: true });
     await apply(job, app, pagePort(app, config, envText(f.env)));
@@ -327,12 +349,15 @@ const WORK = {
   async update(job) {
     const app = byId.get(job.id), i = must(job.id);
     const ids = async () => new Set((await docker(['inspect', '-f', '{{.Image}}', ...parts(app)]).catch(() => '')).split('\n').filter(Boolean));
-    const before = await ids();
-    if (!i.edited) fs.writeFileSync(path.join(dirOf(job.id), 'docker-compose.yml'), original(job.id), { mode: 0o600 }); // an edited file stays as it is
+    const before = await ids(), ran = await docker(['inspect', '-f', '{{.Config.User}}', app.id]).catch(() => '');
+    fresh(job.id);
     job.step = 'Downloading'; await compose(job.id, ['pull', '--quiet'], 60);
+    // An app that ran as root before, or as a user of its maker, and does not need that any more.
+    const me = envOf(job.id); if (/^\s+user: *"?\$\{PUID\}/m.test(readFiles(dirOf(job.id)).yml) && ran.trim() !== `${me.PUID}:${me.PGID}`) { job.step = 'Starting'; await compose(job.id, ['stop'], 5); moving.claim(job.id, `${i.files}/apps/${job.id}`, Number(me.PUID), Number(me.PGID)); }
     job.step = 'Starting'; await compose(job.id, ['up', '-d', '--remove-orphans'], 10);
     const now = await ids();
     for (const x of before) if (!now.has(x)) await docker(['rmi', x]).catch(() => {}); // stays when something else uses it
+    done(job.id);
     job.step = 'Waiting for its page'; await waitFor(app, i.port);
   },
   async start(job) { const i = must(job.id); job.step = 'Starting'; await compose(job.id, ['up', '-d'], 10); await waitFor(byId.get(job.id), i.port); },
@@ -346,13 +371,28 @@ const WORK = {
   },
 };
 
-const backup = require('./backup.js')({ Say, plain, sleep, APPS, LIST, byId, parts, installed, info, setInfo, dirOf, onHost, docker, compose, readJson, save, readFiles, writeFiles, remember, understand, pagePort, envText, apply, choosePort, makeFolder, network, undo, lanAddress, UID, GID, SPEED });
+const backup = require('./backup.js')({ Say, plain, sleep, APPS, LIST, byId, parts, installed, info, setInfo, dirOf, onHost, docker, compose, readJson, save, readFiles, writeFiles, remember, understand, pagePort, envText, apply, choosePort, makeFolder, network, undo, lanAddress, UID, GID, SPEED, claim: (...a) => moving.claim(...a) });
 Object.assign(WORK, backup.WORK);
+const moving = require('./move.js')({ Say, plain, APPS, HOST, byId, parts, installed, info, setInfo, dirOf, onHost, docker, compose, readJson, save, setEnv: backup.setEnv, envText, original, readFiles, fresh, choosePort, makeFolder, network, lanAddress, goodFiles, connected: backup.connected, isOn: backup.isOn, waitFor, fence: () => safe.fence(), add: (j) => add(j), UID, GID, VERSION: process.env.ES_VERSION || '0.0.0' });
+Object.assign(WORK, moving.WORK);
+const names = require('./names.js')({ docker, sleep, APPS, NETWORK, OWN_PORT, onHost, byId, installed, info, original, network, portFree: (p) => free(p, new Set()), readJson, save });
+
+const vpn = require('./vpn.js')({ Say, plain, sleep, docker, compose, installed, info, setInfo, envOf, dirOf, readFiles, writeFiles, original, waitFor, byId, add: (j) => { add(j); work(); }, busy: () => updating() || jobs.some((j) => (j.id === 'qbittorrent' || j.id === ALL || j.id === MOVE) && /waiting|working/.test(j.state)) });
+
+// The media apps, connected to each other. Runs after one of them is installed or put back.
+const media = require('./media.js')({ vpn, Say, sleep, byId, installed, info, envOf, addEnv, onHost, notEmpty, KEPT, readJson, save, STATE: path.join(APPS, '.media.json'), relink: () => { relink(); work(); },
+  // Plex runs on the server's own network. Other apps reach it at this address, which stays the same.
+  gateway: async () => (await docker(['network', 'inspect', NETWORK, '-f', '{{(index .IPAM.Config 0).Gateway}}'], 1)).trim(),
+  running: (id) => docker(['inspect', '-f', '{{.State.Running}}', id], 1).then((s) => s.trim() === 'true', () => false), logs: (id) => docker(['logs', '--tail', '2000', id], 1) });
+WORK.connect = media.connect;
+WORK.vpn = vpn.work;
+const space = require('./space.js')({ Say, onHost, installed, info, byId, media, notEmpty });
+WORK.clean = space.clean;
 
 const health = require('./disks.js')({ docker, APPS, readJson, save, SPEED });
 
 // ---------- One thing at a time ----------
-const ALL = '_backup'; // the job that copies every app
+const ALL = '_backup', LINK = '_media', MOVE = '_move', SPACE = '_space'; // the jobs that copy every app, connect the media apps, and pack or unpack everything
 let jobs = [];
 let working = false;
 async function work() {
@@ -362,15 +402,18 @@ async function work() {
     job.state = 'working';
     try { await WORK[job.action](job); job.state = 'done'; } catch (e) { job.state = 'failed'; job.error = plain(e); }
     await safe.fence().catch((e) => console.error(e.message)); // ports that are not used any more
+    try { names.sync(); } catch (e) { console.error(e.message); }
     job.step = ''; job.at = Date.now();
   }
   working = false;
 }
 function add(j) {
-  if (jobs.some((x) => x.id === j.id && /waiting|working/.test(x.state))) throw new Say(j.id === ALL ? 'A backup is already running.' : `${byId.get(j.id).name} is already busy.`);
+  if (jobs.some((x) => x.id === j.id && /waiting|working/.test(x.state))) throw new Say(j.id === ALL ? 'A backup is already running.' : /^_/.test(j.id) ? 'EasyServer is already busy with that.' : `${byId.get(j.id).name} is already busy.`);
   jobs = jobs.filter((x) => x.id !== j.id);
   jobs.push({ state: 'waiting', step: '', error: '', ...j });
 }
+// Last in the row, and once is enough.
+function relink() { if (media.mine().length || jobs.some((j) => media.ids.includes(j.id))) { jobs = jobs.filter((j) => j.id !== LINK || j.state === 'working'); jobs.push({ id: LINK, action: 'connect', state: 'waiting', step: '', error: '' }); } }
 const idOk = (id) => { if (typeof id !== 'string' || !byId.has(id)) throw new Say('That app is not in the list.'); return id; };
 
 const filesIn = (b) => {
@@ -392,6 +435,44 @@ setInterval(() => {
   if (updating() || !backup.due() || jobs.some((j) => j.id === ALL && /waiting|working/.test(j.state))) return;
   backup.taken(); add({ id: ALL, action: 'backup' }); work();
 }, 60000 / SPEED).unref();
+
+// ---------- After the server was off ----------
+// Docker can be faster than the router that gives this server its address (always on Debian). An app that wants
+// that address, like Pi-hole, then fails to start and Docker does not try again. So we do, for the first ten minutes.
+const BOOT = Number(process.env.BOOT_MINUTES || 10) * 60;
+async function wake() {
+  const mine = (await docker(['ps', '-a', '--filter', 'status=exited', '--filter', 'status=created', '--format', '{{.ID}} {{.Label "com.docker.compose.project"}}'], 1)).split('\n').map((l) => l.trim().split(' ')).filter(([, p]) => p && p.startsWith('es-') && installed().includes(p.slice(3)));
+  for (const [id, p] of mine) {
+    if (jobs.some((j) => (j.id === p.slice(3) || j.id === ALL) && /waiting|working/.test(j.state))) continue;
+    if (!/cannot assign requested address/i.test(await docker(['inspect', '-f', '{{.State.Error}}', id], 1))) continue;
+    await docker(['start', id], 2).then(() => console.log(`${p.slice(3)} is started again: the server has its address now`), () => {}); // no address yet: the next round tries again
+  }
+}
+// The same race has a second result: an app that starts before the network is told "ask this server itself for names",
+// where nobody answers. It then runs, but finds nothing on the internet until it is started again. So we do that too.
+const RESOLV = process.env.HOST_RESOLV ? [process.env.HOST_RESOLV] : ['etc/resolv.conf', 'run/systemd/resolve/resolv.conf'].map(onHost);
+const nameServers = (t) => [...t.matchAll(/^nameserver\s+(\S+)/gm)].map((m) => m[1]).filter((a) => a !== '127.0.0.11').concat([...(/ExtServers: \[(.*)\]/.exec(t) || ['', ''])[1].matchAll(/([\da-f.:]+)\)/gi)].map((m) => m[1]));
+const serverKnows = () => RESOLV.some((f) => { try { return nameServers(fs.readFileSync(f, 'utf8')).some((a) => !/^(127\.|::1$)/.test(a)); } catch { return false; } });
+// Docker before version 25 does not write down where it asks (no ExtServers): then there is nothing to judge.
+const lost = (t) => !/Overrides: \[[^\]]*nameservers/.test(t) && !(/^nameserver 127\.0\.0\.11$/m.test(t) && !/ExtServers/.test(t)) && nameServers(t).every((a) => a === '127.0.0.1' || a === '::1');
+const checked = new Set();
+async function reconnect() {
+  if (updating() || !serverKnows()) return;
+  const rows = (await docker(['ps', '--filter', 'status=running', '--format', '{{.ID}} {{.Names}} {{.Label "com.docker.compose.project"}}'], 1)).split('\n').map((l) => l.trim().split(' '));
+  for (const [id, name, p] of rows) {
+    const app = p && p.startsWith('es-') && installed().includes(p.slice(3)) ? p.slice(3) : null;
+    if ((!app && !['easyserver', 'easyserver-tailscale'].includes(name)) || checked.has(id)) continue;
+    if (app && vpnFor(app)) continue; // it asks for names through the VPN
+    if (app && jobs.some((j) => (j.id === app || j.id === ALL) && /waiting|working/.test(j.state))) continue;
+    const t = await docker(['cp', id + ':/etc/resolv.conf', '-'], 1).then((x) => x.replace(/\0+/g, '\n'), () => null);
+    if (t === null) continue; // it is just starting or stopping: the next round looks again
+    if (lost(t)) { await docker(['restart', id], 3); console.log(`${name} is started again: it can find the internet now`); }
+    checked.add(id); // once is enough
+  }
+}
+async function waking() {
+  while (os.uptime() < BOOT) { for (const f of [wake, reconnect]) await f().catch((e) => console.error(e.message)); await sleep(5000); }
+}
 
 // ---------- Restarting the server ----------
 // The engine only leaves a note. A small unit of the system reads it, takes it away and restarts the server.
@@ -425,7 +506,7 @@ const ROUTES = {
   '/restore': async (b) => {
     notNow(); idOk(b.id); backup.canRestore(b.id, b.copy);
     if (!goodFiles(b.files)) throw new Say('The folder for app files is not right. Choose the disk again in Settings.');
-    add({ id: b.id, action: 'restore', copy: b.copy, files: b.files }); work(); return { ok: true };
+    add({ id: b.id, action: 'restore', copy: b.copy, files: b.files }); if (media.ids.includes(b.id)) relink(); work(); return { ok: true };
   },
   '/update': async () => {
     notNow();
@@ -437,10 +518,19 @@ const ROUTES = {
   },
   '/update-seen': async () => { if (!updating()) fs.rmSync(UPDATE, { force: true }); return { ok: true }; },
   ...safe.routes,
+  ...names.routes,
+  '/move': async (b) => {
+    notNow(); if (!['pack', 'unpack', 'settle'].includes(b.action)) throw new Say('That is not possible.');
+    if (jobs.some((j) => /waiting|working/.test(j.state))) throw new Say('Wait until the apps are ready, or the backup is done. Then try again.');
+    const file = b.action === 'settle' ? '' : moving.okPath(b.file);
+    jobs = jobs.filter((j) => j.state !== 'failed');
+    add({ id: MOVE, action: b.action, to: file, from: file, files: goodFiles(b.files) ? b.files : '/srv/easyserver' }); work(); return { ok: true };
+  },
+  '/move-state': async () => ({ jobs: jobs.filter((j) => j.id === MOVE || j.action === 'land').map((j) => ({ name: j.id === MOVE ? '' : byId.get(j.id).name, state: j.state, step: j.step, error: j.error })) }),
   '/status': async () => {
     // A finished install stays until the user has seen how to sign in.
-    jobs = jobs.filter((j) => j.state !== 'done' || (/install|edit|restore/.test(j.action) && info(j.id)) || Date.now() - j.at < 20000);
-    return { health: health.list(), backup: backup.brief(jobs.find((j) => j.id === ALL && /waiting|working/.test(j.state))), safe: safe.brief(), apps: installed().map((id) => { const i = info(id); return { id, port: i.port, edited: !!i.edited, folder: `${i.files}/apps/${id}`, media: byId.get(id).media ? `${i.files}/media` : '' }; }), kept: fs.readdirSync(KEPT).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)), jobs: jobs.filter((j) => j.id !== ALL).map(({ id, action, state, step, error }) => ({ id, action, state, step, error })) };
+    jobs = jobs.filter((j) => j.state !== 'done' || (/install|edit|restore/.test(j.action) && info(j.id)) || (j.action === 'land' && Date.now() - j.at < 20000) || j.action === 'connect' || Date.now() - j.at < 20000);
+    return { health: health.list(), backup: backup.brief(jobs.find((j) => j.id === ALL && /waiting|working/.test(j.state))), safe: safe.brief(), names: names.brief(), apps: installed().map((id) => { const i = info(id); return { id, port: i.port, edited: !!i.edited, at: doneAt(id), folder: `${i.files}/apps/${id}`, media: byId.get(id).media ? `${i.files}/media` : '' }; }), kept: fs.readdirSync(KEPT).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)), jobs: jobs.filter((j) => j.id !== ALL).map(({ id, action, state, step, error, freed }) => ({ id, action, state, step, error, freed })) };
   },
   '/install': async (b) => {
     notNow();
@@ -454,6 +544,7 @@ const ROUTES = {
       if (a.agree && !(b.agree || []).includes(id)) throw new Say(`${a.name} needs your agreement first.`);
     }
     for (const id of ids) add({ id, action: 'install', files: b.files, timezone: b.timezone });
+    if (ids.some((id) => media.ids.includes(id))) relink();
     work(); return { ok: true };
   },
   '/do': async (b) => {
@@ -461,6 +552,23 @@ const ROUTES = {
     if (!['update', 'start', 'stop', 'remove', 'undo'].includes(b.action)) throw new Say('That is not possible.');
     must(b.id); add({ id: b.id, action: b.action, wipe: b.wipe === true }); work(); return { ok: true };
   },
+  // One after the other. An app that is off stays off, and Pi-hole is last, because the server may need it to find the others.
+  '/update-all': async () => {
+    notNow(); const ids = [];
+    for (const id of installed()) if (!jobs.some((j) => (j.id === id || j.id === ALL || j.id === MOVE) && /waiting|working/.test(j.state)) && await backup.isOn(byId.get(id))) ids.push(id);
+    if (!ids.length) throw new Say('There is nothing to update right now.');
+    for (const id of ids.sort((a, b) => (a === 'pihole') - (b === 'pihole'))) add({ id, action: 'update' });
+    work(); return { count: ids.length };
+  },
+  '/space': async (b) => {
+    if (!b.items) return space.view();
+    notNow(); add({ id: SPACE, action: 'clean', items: space.choose(b.items) }); work(); return { ok: true };
+  },
+  '/media': async (b) => {
+    if (b.action) { notNow(); await media.act(b); return { ok: true }; }
+    return media.status(jobs.some((j) => j.id === LINK && /waiting|working/.test(j.state)));
+  },
+  '/connect': async () => { notNow(); if (!media.mine().length) throw new Say('There are no media apps yet.'); relink(); work(); return { ok: true }; },
   '/open': async (b) => {
     const id = idOk(b.id); must(id);
     const f = readFiles(dirOf(id));
@@ -475,12 +583,14 @@ const ROUTES = {
     if (r.errors.length) throw new Say(r.errors[0].text);
     add({ id, action: 'edit', files: f, port: r.port }); work(); return { ok: true };
   },
-  '/dismiss': async (b) => { jobs = jobs.filter((j) => j.id !== b.id || /waiting|working/.test(j.state)); return { ok: true }; },
+  '/dismiss': async (b) => { jobs = jobs.filter((j) => (j.id !== b.id && !(b.id === LINK && j.state === 'done' && media.ids.includes(j.id))) || /waiting|working/.test(j.state)); return { ok: true }; },
   '/first': async (b) => {
     const a = byId.get(idOk(b.id)); must(a.id);
+    const ours = envOf(a.id).MEDIA_PASS;
+    if (ours) return { user: media.USER, pass: ours, text: a.ready, media: true };
     let pass = a.fixedPass || (a.pass && envOf(a.id)[a.pass]) || '';
     if (a.log) { const m = [...(await docker(['logs', '--tail', '2000', a.id]).catch(() => '')).matchAll(new RegExp(a.log, 'g'))].pop(); pass = m ? m[1] : ''; }
-    return { user: pass ? a.user || '' : '', pass, text: a.first };
+    return { user: pass ? a.user || '' : '', pass, text: a.first, media: media.ids.includes(a.id) };
   },
 };
 if (process.platform !== 'win32') fs.rmSync(SOCKET, { force: true });
@@ -504,6 +614,9 @@ const server = http.createServer((req, res) => {
   }
   server.listen(SOCKET, () => { if (process.platform !== 'win32') fs.chmodSync(SOCKET, 0o660); console.log('Engine is ready'); });
   safe.begin().catch((e) => console.error(e.message));
+  if (!process.env.NO_NAMES) names.begin().then(() => safe.fence()).catch((e) => console.error(e.message));
+  moving.begin().catch((e) => console.error(e.message));
   backup.begin().catch((e) => console.error(e.message));
+  waking(); vpn.begin();
 })();
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => process.exit(0));

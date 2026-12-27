@@ -3,9 +3,11 @@ services:
     image: lscr.io/linuxserver/syncthing:latest
     container_name: syncthing
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
       PUID: ${PUID}
       PGID: ${PGID}
+      UMASK: "002"
       TZ: ${TZ}
     ports:
       - "${PORT}:8384"

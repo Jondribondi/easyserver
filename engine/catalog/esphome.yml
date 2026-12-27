@@ -3,6 +3,7 @@ services:
     image: ghcr.io/esphome/esphome:latest
     container_name: esphome
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     network_mode: host
     environment:
       TZ: ${TZ}

@@ -3,6 +3,7 @@ services:
     image: nextcloud:stable
     container_name: nextcloud
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
       TZ: ${TZ}
       MYSQL_HOST: nextcloud-db
@@ -23,6 +24,7 @@ services:
     image: mariadb:11.4
     container_name: nextcloud-db
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     command: --transaction-isolation=READ-COMMITTED
     environment:
       MARIADB_RANDOM_ROOT_PASSWORD: "1"

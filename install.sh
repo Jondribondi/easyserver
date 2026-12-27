@@ -120,10 +120,12 @@ write_files() {
   rm -rf "${DIR:?}/app.new"; mkdir "$DIR/app.new"
   cp -r "$from/web" "$from/agent" "$from/engine" "$from/VERSION" "$from/SOURCE" "$from/get.sh" "$DIR/app.new/"
   chmod -R u=rwX,go=rX "$DIR/app.new"
-  # Files that apps make belong to the person who installs, so they can be opened over the network later.
-  local owner="${SUDO_UID:-1000}" group="${SUDO_GID:-1000}"
-  if [ "$owner" = 0 ]; then owner=1000 group=1000; fi
-  # An update keeps the owner of the first installation. The Update button has no person behind sudo.
+  # Apps run as a user of their own, that cannot sign in and has no rights on the server. Whoever installs joins
+  # its group, and can then open the media folder.
+  id easyserver-apps >/dev/null 2>&1 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin easyserver-apps
+  local owner group; owner="$(id -u easyserver-apps)" group="$(id -g easyserver-apps)"
+  if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then usermod -aG easyserver-apps "$SUDO_USER" || true; fi
+  # An update keeps the owner of the first installation. "sudo easyserver apps-user" changes it.
   local was; was="$(sed -n 's/^ *ES_UID: "\([0-9]*\)"$/\1/p' "$DIR/docker-compose.yml" 2>/dev/null || true)"
   if [ -n "$was" ]; then owner="$was"; group="$(sed -n 's/^ *ES_GID: "\([0-9]*\)"$/\1/p' "$DIR/docker-compose.yml")"; fi
   cat > "$DIR/compose.new" <<YAML
@@ -160,13 +162,14 @@ services:
     network_mode: host
     read_only: true
     cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 512m
     restart: unless-stopped
     environment:
       HOME: /tmp
       ES_PORT: "$PORT"
+      ES_VERSION: "$(cat "$from/VERSION")"
       ES_UID: "$owner"
       ES_GID: "$group"
     tmpfs: [/tmp]
@@ -300,12 +303,13 @@ main() {
   docker image ls --format '{{.Repository}}:{{.Tag}}' easyserver-engine 2>/dev/null | grep -vxF "$ENGINE_IMAGE" | xargs -r docker rmi >/dev/null 2>&1 || true
   say "Running."
 
-  local ip; ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  local ip name; ip="$(hostname -I 2>/dev/null | awk '{print $1}')"; name="$(hostname -s 2>/dev/null | tr 'A-Z' 'a-z')"
   printf '\n==============================================\n'
   if [ -f "$DIR/run/locked" ]; then
     printf '  EasyServer is up to date.\n\n  It is locked. Open it through Tailscale, as before.\n'
   elif [ -f "$DIR/data/auth.json" ]; then
     printf '  EasyServer is up to date.\n\n  Open:  http://%s:%s\n' "${ip:-SERVER-IP}" "$PORT"
+    if docker ps --format '{{.Names}}' | grep -qx easyserver-traefik; then printf '  Or at home:  http://%s.local\n' "$name"; fi
   else
     printf '  Done! Open this on your PC or phone:\n\n    http://%s:%s\n\n  Your code:  %s\n' "${ip:-SERVER-IP}" "$PORT" "$(cat "$DIR/data/setup-code")"
   fi

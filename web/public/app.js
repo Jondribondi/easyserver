@@ -71,7 +71,7 @@ function gate(html) {
   const first = $('input:not([type=radio])', g); if (first) first.focus();
   return $('form', g);
 }
-const steps = (n) => `<ol class="steps" aria-label="Step ${n} of 3">${[1, 2, 3].map((i) => `<li class="${i <= n ? 'on' : ''}"></li>`).join('')}</ol>`;
+const steps = (n) => `<ol class="steps" aria-label="Step ${n} of 4">${[1, 2, 3, 4].map((i) => `<li class="${i <= n ? 'on' : ''}"></li>`).join('')}</ol>`;
 
 function askCode(first) {
   const f = gate(`${first ? steps(1) : ''}<h1>${first ? 'Welcome to your new server' : 'Choose a new password'}</h1>
@@ -94,8 +94,34 @@ function askPassword(code, info) {
 function askRest(code, password, info) {
   const f = gate(`${steps(3)}<h1>About your server</h1><label>Name<input name="name" maxlength="40" value="${esc(info.host || 'My server')}" required></label>
     <label>Time zone${zoneSelect(myZone())}</label>${diskPicks(info.disks)}
-    <p class="hint">You can change all of this later.</p><p class="error" role="alert"></p><div class="go"><button class="main">Finish setup</button></div>`);
-  onSubmit(f, async (v) => { await api('finish', 'POST', { ...v, code, password }); start(); });
+    <p class="hint">You can change all of this later.</p><p class="error" role="alert"></p><div class="go"><button class="main">Continue</button></div>`);
+  onSubmit(f, async (v) => { await api('finish', 'POST', { ...v, code, password }); await askMedia(password); });
+}
+// ---------- The choices for a media server ----------
+// Asked in three places: at the end of the first setup, under Add apps, and in the checklist.
+const CORE = ['seerr', 'sonarr', 'radarr', 'prowlarr', 'bazarr'], PLAYERS = ['jellyfin', 'plex'], LOADERS = ['qbittorrent', 'sabnzbd'];
+const pick = { player: 'jellyfin', torrents: true, usenet: false };
+let picked = null; // what to do when a choice changes
+function mediaChoice(have = () => false) {
+  const radio = (v, name, text) => `<label class="tick"><input type="radio" name="mPlayer" value="${v}"${pick.player === v ? ' checked' : ''}><span><b>${name}</b>. ${text}</span></label>`, box = (v, text) => `<label class="tick"><input type="checkbox" name="mLoad" value="${v}"${pick[v] ? ' checked' : ''}><span>${text}</span></label>`;
+  return `${PLAYERS.some(have) ? '' : `<fieldset><legend>Where do you want to watch?</legend>${radio('jellyfin', 'Jellyfin', 'Free, and everything stays at home. The easiest choice, because EasyServer sets it up completely')}${radio('plex', 'Plex', 'Needs an account at plex.tv. It is on more TVs')}${radio('both', 'Both', 'To compare them. They show the same films')}</fieldset>`}
+    ${LOADERS.some(have) ? '' : `<fieldset><legend>Where do downloads come from?</legend>${box('torrents', '<b>Torrents</b>, with qBittorrent. Free. You can put it behind a VPN afterwards')}${box('usenet', '<b>Usenet (NZB)</b>, with SABnzbd. Needs a paid account at a Usenet provider')}</fieldset>`}`;
+}
+const mediaIds = (have = () => false) => [...(PLAYERS.some(have) ? [] : pick.player === 'both' ? PLAYERS : [pick.player]), ...CORE.filter((id) => !have(id)), ...(LOADERS.some(have) ? [] : [pick.torrents && 'qbittorrent', pick.usenet && 'sabnzbd'].filter(Boolean))];
+const noLoader = (have = () => false) => !LOADERS.some(have) && !pick.torrents && !pick.usenet;
+document.addEventListener('change', (e) => {
+  if (e.target.name === 'mPlayer') pick.player = e.target.value; else if (e.target.name === 'mLoad') pick[e.target.value] = e.target.checked; else return;
+  if (picked) picked();
+});
+// The last step of the first setup. The server is ready here already, so "Not now" and a reload are both fine.
+async function askMedia(password) {
+  try { catalog = await api('catalog'); } catch { return start(); }
+  const f = gate(`${steps(4)}<h1>Do you want a media server?</h1><p class="lead">You ask for a film or series, and it comes to your TV by itself. EasyServer installs and connects all the apps for it.</p>
+    ${mediaChoice()}<p class="hint" id="mSum" role="status"></p><p class="hint">You can add the other choices later, and all other apps too.</p><p class="error" role="alert"></p><div class="go"><button class="main">Install</button><button type="button" class="plain" data-later>Not now</button></div>`);
+  picked = () => { chosen.clear(); mediaIds().forEach((id) => chosen.add(id)); $('#mSum').innerHTML = noLoader() ? 'Choose torrents, Usenet, or both.' : totals(); $('button.main', f).disabled = noLoader(); }; picked();
+  const end = () => { picked = null; chosen.clear(); start(); };
+  $('[data-later]', f).onclick = end;
+  onSubmit(f, async () => { await api('install', 'POST', { ids: [...chosen], password, agree: [] }); location.hash = '#settings/media'; end(); });
 }
 function signIn() {
   const f = gate(`<h1>EasyServer</h1><label>Password<input type="password" name="password" autocomplete="current-password" required></label>
@@ -116,7 +142,7 @@ function draw() {
   const full = ((s && s.disks) || []).filter((d) => d.used / d.total >= 0.9);
   $('#hello').textContent = !s ? 'No numbers from the server yet' : full.length ? 'A disk is almost full' : down.length ? `${down[0].name}${down.length > 1 ? ` and ${down.length - 1} more` : ''} ${down.length > 1 ? 'are' : 'is'} not answering` : `${data.name} is running well`;
   $('#line').textContent = !s ? 'Wait a moment. If this stays, run "sudo easyserver status" on the server.'
-    : full.length ? `${diskName(full[0])} is ${pct(100 * full[0].used / full[0].total)} full. Apps can stop working when it has no space left.` : `On for ${since(s.uptime)}. ${s.os || 'Linux'}, ${s.cpu.cores} processor threads.`;
+    : full.length ? `${diskName(full[0])} is ${pct(100 * full[0].used / full[0].total)} full. Apps can stop working when it has no space left.${data.sites.some((x) => MEDIA.includes(x.app)) ? ' You can make room under Settings, Disk space.' : ''}` : `On for ${since(s.uptime)}. ${s.os || 'Linux'}, ${s.cpu.cores} processor threads.`;
   let h = '';
   if (s) {
     const m = 100 * s.mem.used / (s.mem.total || 1);
@@ -128,7 +154,8 @@ function draw() {
   }
   paint($('#gauges'), h); $('#gauges').hidden = !s;
 
-  drawNews();
+  drawNews(); drawFinish();
+  $('#upAll').hidden = !data.sites.some((x) => x.app && x.state !== 'off') || removing; $('#upAll').disabled = data.jobs.some((j) => j.action === 'update' && busyNow.has(j.id));
   $('#edit').hidden = !data.sites.length && !removing;
   $('#edit').textContent = removing ? 'Done' : 'Manage'; $('#edit').setAttribute('aria-pressed', removing);
   const coming = data.jobs.filter((j) => /install|restore/.test(j.action) && busyNow.has(j.id) && !data.sites.some((x) => x.app === j.id)).map((j) => ({ app: j.id, name: nameOf(j.id) }));
@@ -139,10 +166,9 @@ function draw() {
     if (a.app && a.app === copying && a.up === false) return `<div class="app busy">${pic}<span>${esc(a.name)}</span><small>Being copied</small></div>`;
     if (job) return `<div class="app busy">${pic}<span>${esc(a.name)}</span><small>${esc(job.state === 'waiting' ? 'Waiting its turn' : job.step || 'Working')}</small></div>`;
     if (a.app && (removing || a.web === null || a.state === 'off')) return `<button class="app${a.state === 'off' ? ' off' : ''}" data-app="${a.app}">${pic}<span>${esc(a.name)}</span><small>${removing ? 'Manage' : a.state === 'off' ? 'Switched off' : 'Port ' + a.port}</small></button>`;
-    const host = a.host ? (a.host.includes(':') ? `[${a.host}]` : a.host) : location.hostname;
     const note = a.up === false ? 'Not answering' : a.host || 'Port ' + a.port;
     return removing ? `<button class="app remove" data-del="${esc(a.id)}" data-name="${esc(a.name)}">${pic}<span>${esc(a.name)}</span><small>Remove</small></button>`
-      : `<a class="app${a.up === false ? ' down' : ''}" href="${esc(`${a.web}://${host}:${a.port}${a.path}`)}" target="_blank" rel="noopener">${pic}<span>${esc(a.name)}</span><small>${esc(note)}</small></a>`;
+      : `<a class="app${a.up === false ? ' down' : ''}" href="${esc(urlOf(a))}" target="_blank" rel="noopener">${pic}<span>${esc(a.name)}</span><small>${esc(note)}</small></a>`;
   }).join('')}</div>` : `<div class="box empty"><h3>No apps yet</h3><p>Press Add apps to choose from the list. EasyServer installs them for you.</p></div>`);
 
   const c = ((s && s.containers) || []).filter((x) => !/^easyserver(-|$)/.test(x.name)).sort((a, b) => a.name.localeCompare(b.name));
@@ -188,29 +214,38 @@ function openStore() {
   chosen.clear(); show('store');
   const have = new Set([...data.sites.map((s) => s.app), ...data.jobs.filter((j) => /waiting|working/.test(j.state)).map((j) => j.id)]);
   $('#store').innerHTML = `<div><button class="plain back" id="back">Back</button><h1>Add apps</h1><p class="lead">Choose a ready set, or tick what you like. You can always remove an app again.</p></div>
-    <section><h2>Ready sets</h2><div class="sets">${catalog.sets.map((s) => `<button class="set" data-set="${s.id}" aria-pressed="false"><b>${esc(s.name)}</b><span>${esc(s.what)}</span><small>${esc(s.apps.map(nameOf).join(', '))}</small></button>`).join('')}</div></section>
+    <section><h2>Ready sets</h2><div class="sets">${catalog.sets.map((s) => `<button class="set" data-set="${s.id}" aria-pressed="false"><b>${esc(s.name)}</b><span>${esc(s.what)}</span><small>${esc(s.id === 'complete' ? `You choose: ${PLAYERS.map(nameOf).join(' or ')}, torrents or Usenet. With ${CORE.map(nameOf).join(', ')}` : s.apps.map(nameOf).join(', '))}</small></button>${s.id === 'complete' ? '<div class="box pad" id="kinds" hidden></div>' : ''}`).join('')}</div></section>
     ${catalog.groups.map((g, i) => `<section><h2>${esc(g)}</h2><div class="list">${catalog.apps.filter((a) => a.group === i).map((a) => `<label class="item${have.has(a.id) ? ' have' : ''}">${letter(a.name)}<span>${esc(a.name)}<small>${esc(a.what)}</small></span>${have.has(a.id) ? '<small>Installed</small>' : `<input type="checkbox" value="${a.id}">`}</label>`).join('')}</div></section>`).join('')}
     <div class="buy" id="buy" hidden><div><p id="sum" role="status"></p><button class="main" id="next">Continue</button></div></div>`;
   $('#back').onclick = closeStore;
   $('#next').onclick = confirmInstall;
-  const boxes = () => [...document.querySelectorAll('#store input')];
+  const has = (id) => have.has(id), ready = CORE.every(has) && PLAYERS.some(has) && LOADERS.some(has);
+  let kinds = false;
+  const boxes = () => [...document.querySelectorAll('#store .item input')];
   const sync = () => {
     for (const b of boxes()) b.checked = chosen.has(b.value);
-    for (const s of catalog.sets) $(`[data-set="${s.id}"]`).setAttribute('aria-pressed', s.apps.some((a) => chosen.has(a)) && s.apps.every((a) => chosen.has(a) || have.has(a)));
+    for (const s of catalog.sets) $(`[data-set="${s.id}"]`).setAttribute('aria-pressed', s.id === 'complete' ? kinds : s.apps.some((a) => chosen.has(a)) && s.apps.every((a) => chosen.has(a) || have.has(a)));
+    $('#kinds').hidden = !kinds; $('#next').disabled = kinds && noLoader(has);
     $('#buy').hidden = !chosen.size; if (chosen.size) $('#sum').innerHTML = totals();
   };
-  $('#store').onchange = (e) => { if (e.target.checked) chosen.add(e.target.value); else chosen.delete(e.target.value); sync(); };
+  $('#store').onchange = (e) => { if (/^m(Player|Load)$/.test(e.target.name)) return; if (e.target.checked) chosen.add(e.target.value); else chosen.delete(e.target.value); sync(); };
   for (const b of document.querySelectorAll('[data-set]')) b.onclick = () => {
+    if (b.dataset.set === 'complete') {
+      if (ready) { location.hash = '#settings/media'; return; } // it is there: the checklist is the place to add to it
+      kinds = !kinds; for (const id of MEDIA) chosen.delete(id);
+      if (kinds) { $('#kinds').innerHTML = mediaChoice(has) + '<p class="hint">You can add the other choices later, under Settings, Media server.</p>'; picked = () => { for (const id of MEDIA) chosen.delete(id); mediaIds(has).forEach((id) => chosen.add(id)); sync(); }; picked(); } else { picked = null; sync(); }
+      return;
+    }
     const ids = catalog.sets.find((s) => s.id === b.dataset.set).apps.filter((a) => !have.has(a)), on = b.getAttribute('aria-pressed') === 'true';
     ids.forEach((a) => (on ? chosen.delete(a) : chosen.add(a))); sync();
   };
 }
 // Three pages: the overview, the app list or editor, and the settings.
 function show(page) { for (const p of ['front', 'store', 'set']) $('#' + p).hidden = p !== page; if (page !== 'set') leaveSettings(); scrollTo({ top: 0, behavior: 'instant' }); }
-function closeStore() { $('#store').innerHTML = ''; $('#store').onchange = null; show('front'); }
+function closeStore() { picked = null; $('#store').innerHTML = ''; $('#store').onchange = null; show('front'); }
 function totals() {
   const list = catalog.apps.filter((a) => chosen.has(a.id)), sum = (k) => list.reduce((n, a) => n + a[k], 0);
-  const free = data.stats ? (data.stats.mem.total - data.stats.mem.used) / 1e6 : Infinity;
+  const free = data && data.stats ? (data.stats.mem.total - data.stats.mem.used) / 1e6 : Infinity;
   return `${list.length} app${list.length > 1 ? 's' : ''}. About ${gb(sum('down'))} to download and ${gb(sum('mem'))} of memory.${sum('mem') > free ? ` <span class="warn">Only ${gb(free)} of memory is free, so the server can get slow.</span>` : ''}`;
 }
 function confirmInstall() {
@@ -220,7 +255,7 @@ function confirmInstall() {
     <label>Your EasyServer password<input type="password" name="password" autocomplete="current-password" required></label>
     <p class="error" role="alert"></p><div class="go"><button class="main">Install</button><button type="button" class="plain" data-close>Cancel</button></div></form>`;
   $('[data-close]', d).onclick = () => d.close();
-  onSubmit($('form', d), async (v) => { await api('install', 'POST', { ids: [...chosen], password: v.password, agree: [...d.querySelectorAll('[name=agree]:checked')].map((x) => x.value) }); d.close(); closeStore(); $('#apps').scrollIntoView(); refresh(); });
+  onSubmit($('form', d), async (v) => { await api('install', 'POST', { ids: [...chosen], password: v.password, agree: [...d.querySelectorAll('[name=agree]:checked')].map((x) => x.value) }); d.close(); const go = [...chosen].some((id) => CORE.includes(id)); closeStore(); if (go) location.hash = '#settings/media'; else $('#apps').scrollIntoView(); refresh(); });
   d.showModal();
 }
 $('#addApps').onclick = openStore;
@@ -323,7 +358,39 @@ function confirmEdit(warnings) {
   d.showModal();
 }
 
-const DID = { restore: 'put back', edit: 'changed', undo: 'put back', install: 'installed', update: 'updated', start: 'started', stop: 'stopped', remove: 'removed' };
+const DID = { vpn: 'changed', restore: 'put back', edit: 'changed', undo: 'put back', install: 'installed', update: 'updated', start: 'started', stop: 'stopped', remove: 'removed' };
+// What is left to do before the server looks after itself. Gone when everything is done or put aside.
+function drawFinish() {
+  const b = data.backup || {}, tasks = [
+    ['apps', data.sites.some((s) => s.app), 'Install your first app', 'Choose from the list, and EasyServer does the rest.', 'Add apps', '#store'],
+    ['lock', (data.safe || {}).locked, 'Lock it with Tailscale', 'Then only your own devices can open it, at home and on the road.', 'Lock', '#settings/security'],
+    ['backup', b.on, 'Turn on backup', 'Copies your apps to another disk every night.', 'Set up', '#settings/backup'],
+    ['alerts', data.alerts.on, 'Get alerts on your phone', 'You hear it when a disk is full or an app stops.', 'Set up', '#settings/alerts'],
+  ].map(([id, ok, ...x]) => [id, !!ok, ...x]), open = tasks.filter(([id, ok]) => !ok && !data.later.includes(id));
+  const f = $('#finish'); f.hidden = !open.length || data.engine === false; if (f.hidden) return;
+  paint(f, `<div class="bar"><h2>Finish your server</h2><span class="count">${tasks.length - open.length} of ${tasks.length} done</span></div><div class="box rows">${tasks.filter(([id, ok]) => ok || !data.later.includes(id)).map(([id, ok, name, text, go, to]) => `<div class="row${ok ? ' ok' : ''}"><span class="tick-mark" aria-hidden="true">${ok ? '✓' : ''}</span><div><b>${name}</b>${ok ? '' : `<p>${text}</p>`}</div>${ok ? '<small>Done</small>' : `<button class="plain" data-later="${id}" aria-label="Skip: ${name}">Skip</button><button${id === open[0][0] ? ' class="main"' : ''} data-to="${to}">${go}</button>`}</div>`).join('')}</div>`);
+}
+$('#finish').addEventListener('click', async (e) => {
+  const to = e.target.closest('[data-to]'), l = e.target.closest('[data-later]');
+  if (to) { if (to.dataset.to === '#store') $('#addApps').click(); else location.hash = to.dataset.to; }
+  if (l) { l.disabled = true; await api('later', 'POST', { what: l.dataset.later }).catch(() => {}); refresh(); }
+});
+function askUpdateAll() {
+  const d = $('#dlg'), n = data.sites.filter((s) => s.app && s.state !== 'off').length;
+  d.innerHTML = `<form><h2>Update all apps?</h2><p>EasyServer gets the newest version of ${n === 1 ? 'your app' : `your ${n} apps`}, one after the other. Each app is away for a moment, so do it when nobody is watching. Apps that are switched off are left alone.</p>${(data.backup || {}).on ? '' : '<p class="hint">There is no backup yet. A new version can now and then change an app, and a backup lets you go back.</p>'}
+    <p class="error" role="alert"></p><div class="go"><button class="main">Update all</button><button type="button" class="plain" data-close>Not now</button></div></form>`;
+  $('[data-close]', d).onclick = () => d.close();
+  onSubmit($('form', d), async () => { await api('updates', 'POST', {}); d.close(); refresh(); });
+  d.showModal();
+}
+$('#upAll').onclick = askUpdateAll;
+// Updating, or a while ago.
+function apps() {
+  const l = data.jobs.filter((j) => j.action === 'update'), left = l.filter((j) => /waiting|working/.test(j.state)), days = data.appsAt ? Math.floor((Date.now() - data.appsAt) / 864e5) : 0;
+  if (left.length) return `<div class="note"><div><b>Your apps are being updated</b><p>${left.length} to go. Each app is away for a moment.</p></div></div>`;
+  if (l.length > 1 && l.every((j) => j.state === 'done')) return `<div class="note"><div><b>${l.length} apps are updated</b></div><button data-gone="${l.map((j) => j.id).join()}">OK</button></div>`;
+  return days >= 45 && !l.length && data.engine !== false ? `<div class="note"><div><b>It is time to update your apps</b><p>At least one was last updated ${days} days ago. New versions fix mistakes and keep the server safe.</p></div><button data-all>Update all</button></div>` : '';
+}
 function drawNews() {
   const z = data.safe || {}, left = z.expiry ? Math.round((z.expiry - Date.now()) / 864e5) : 99;
   const alarm = z.locked && z.state && z.state !== 'on' ? 'This server is locked, but Tailscale is not connected' : left < 22 ? `Tailscale signs this server out in ${Math.max(0, left)} days` : '';
@@ -335,7 +402,7 @@ function drawNews() {
   const b = data.backup || {}, l = b.last, sick = l && (l.error || l.failed.length);
   const more = sick && !b.busy ? `<div class="note bad"><div><b>The last backup did not work</b><p>${esc(l.error || `${nameOf(l.failed[0].id)}: ${l.failed[0].error}`)}</p></div><button data-to="#settings/backup">Look</button></div>`
     : b.busy ? `<div class="note"><div><b>A backup is running</b><p>${esc(b.step || 'Starting')}. Each app is off for a moment.</p></div></div>` : '';
-  paint($('#news'), up + more + (alarm ? `<div class="note bad"><div><b>${alarm}</b><p>After that you cannot reach it from outside.</p></div><button data-to="#settings/security">Fix it</button></div>` : '') + (data.engine === false ? '<div class="note bad"><div><b>Apps cannot be installed right now</b><p>The part that does this is not running. Try: sudo easyserver restart</p></div></div>' : '') + data.jobs.filter((j) => j.state === 'failed' || (j.state === 'done' && /install|edit|restore/.test(j.action))).map((j) => (j.state === 'failed'
+  paint($('#news'), up + more + apps() + (alarm ? `<div class="note bad"><div><b>${alarm}</b><p>After that you cannot reach it from outside.</p></div><button data-to="#settings/security">Fix it</button></div>` : '') + (data.engine === false ? '<div class="note bad"><div><b>Apps cannot be installed right now</b><p>The part that does this is not running. Try: sudo easyserver restart</p></div></div>' : '') + linked() + data.jobs.filter((j) => !/^_/.test(j.id) && !(MEDIA.includes(j.id) && j.state === 'done' && j.action === 'install' && data.jobs.some((x) => x.id === '_media'))).filter((j) => j.state === 'failed' || (j.state === 'done' && /install|edit|restore/.test(j.action))).map((j) => (j.state === 'failed'
     ? `<div class="note bad"><div><b>${esc(nameOf(j.id))} ${/^.{2,30} is installed, but/.test(j.error) ? 'needs a look' : `was not ${DID[j.action]}`}</b><p>${esc(j.error)}</p></div><button data-gone="${j.id}">OK</button></div>`
     : j.action === 'restore' ? `<div class="note"><div><b>${esc(nameOf(j.id))} is back</b><p>It runs again with the files from the backup.</p></div><button data-gone="${j.id}">OK</button></div>`
     : j.action === 'edit' ? `<div class="note"><div><b>${esc(nameOf(j.id))} runs with your changes</b></div><button data-undo="${j.id}">Undo</button><button data-gone="${j.id}">OK</button></div>`
@@ -343,13 +410,31 @@ function drawNews() {
 }
 $('#news').addEventListener('click', async (e) => {
   const to = e.target.closest('[data-to]'); if (to) { location.hash = to.dataset.to; return; }
-  if (e.target.closest('[data-update]')) return askUpdate();
+  if (e.target.closest('[data-update]')) return askUpdate(); if (e.target.closest('[data-all]')) return askUpdateAll();
+  if (e.target.closest('[data-media]')) { await api('job/_media', 'DELETE').catch(() => {}); location.hash = '#settings/media'; return; }
+  if (e.target.closest('[data-relink]')) { await api('media', 'POST', {}).catch(() => {}); return refresh(); }
   if (e.target.closest('[data-seen]')) { await api('update', 'POST', { action: 'seen' }).catch(() => {}); return refresh(); }
   const f = e.target.closest('[data-first]'), g = e.target.closest('[data-gone]');
   if (f) manage(f.dataset.first);
   const u = e.target.closest('[data-undo]'); if (u) { u.disabled = true; await api('app/' + u.dataset.undo, 'POST', { action: 'undo' }).catch(() => {}); refresh(); }
-  if (g) { await api('job/' + g.dataset.gone, 'DELETE').catch(() => {}); refresh(); }
+  if (g) { for (const id of g.dataset.gone.split(',')) await api('job/' + id, 'DELETE').catch(() => {}); refresh(); }
 });
+// The address of an app: by its name when the site itself was opened by name, otherwise by number and port.
+const nameFor = (a) => (a.app && data.names ? `${a.app}-${data.names.host}.local${data.names.web ? '' : ':' + a.port}` : '');
+function urlOf(a) {
+  if (!a.host && nameFor(a) && /\.local$/i.test(location.hostname)) return `${a.web}://${nameFor(a)}${a.path}`;
+  const host = a.host ? (a.host.includes(':') ? `[${a.host}]` : a.host) : location.hostname;
+  return `${a.web}://${host}:${a.port}${a.path}`;
+}
+// The media apps are being connected to each other, or it is done. One message for all of them.
+const MEDIA = ['jellyfin', 'plex', 'seerr', 'prowlarr', 'sonarr', 'radarr', 'qbittorrent', 'sabnzbd', 'bazarr'];
+function linked() {
+  const j = data.jobs.filter((x) => x.id === '_media').pop();
+  if (!j || (j.state === 'waiting' && data.jobs.some((x) => x.action === 'install' && /waiting|working/.test(x.state)))) return '';
+  if (/waiting|working/.test(j.state)) return `<div class="note"><div><b>Your media apps are being connected</b><p>${esc(j.step || 'Starting')}. This takes a minute or two.</p></div></div>`;
+  return j.state === 'done' ? '<div class="note"><div><b>Your media apps are connected</b><p>There are a few things only you can do.</p></div><button class="main" data-media>What to do next</button><button data-gone="_media">OK</button></div>'
+    : `<div class="note bad"><div><b>Not all media apps are connected</b><p>${esc(j.error)}</p></div><button class="main" data-relink>Try again</button><button data-gone="_media">OK</button></div>`;
+}
 function askUpdate() {
   const d = $('#dlg'), u = data.update;
   d.innerHTML = `<form><h2>Update EasyServer to ${esc(u.available)}?</h2>${u.notes.length ? `<ul class="notes">${u.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
@@ -365,10 +450,11 @@ async function manage(id) {
   let f; try { f = await api('first/' + id); } catch (x) { f = { text: x.message }; }
   const off = a.state === 'off', at = `${location.hostname}:${a.port}`;
   d.innerHTML = `<div class="info"><h2>${esc(a.name)}</h2><p>${esc(f.text)}</p>${f.pass || a.web === null ? `<dl class="key">${a.web === null ? `<dt>Address</dt><dd>${esc(at)}</dd>` : ''}${f.user ? `<dt>Name</dt><dd>${esc(f.user)}</dd>` : ''}${f.pass ? `<dt>Password</dt><dd>${esc(f.pass)}</dd>` : ''}</dl>` : ''}
-    <p class="hint">${a.media ? `Films, music and other media go in ${esc(a.media)}. ` : ''}Its own files are in ${esc(a.folder)}.</p><p class="error" role="alert"></p>
-    <div class="go">${off || a.web === null ? '' : `<a class="button" href="${esc(`${a.web}://${at}${a.path}`)}" target="_blank" rel="noopener">Open</a>`}${off ? '<button class="main" data-do="start">Switch on</button>' : '<button data-do="stop">Switch off</button>'}<button data-do="update">Update</button><button data-edit>Edit setup</button><button class="bad" data-remove>Remove</button><button class="plain" data-close>Close</button></div></div>`;
+    ${a.web && nameFor(a) ? `<p>At home it is also at <a href="${esc(`${a.web}://${nameFor(a)}${a.path}`)}" target="_blank" rel="noopener">${esc(nameFor(a))}</a>.</p>` : ''}<p class="hint">${a.media ? `Films, music and other media go in ${esc(a.media)}. ` : ''}Its own files are in ${esc(a.folder)}.</p><p class="error" role="alert"></p>
+    <div class="go">${off || a.web === null ? '' : `<a class="button" href="${esc(urlOf(a))}" target="_blank" rel="noopener">Open</a>`}${off ? '<button class="main" data-do="start">Switch on</button>' : '<button data-do="stop">Switch off</button>'}<button data-do="update">Update</button><button data-edit>Edit setup</button>${f.media ? '<button data-media>Media server</button>' : ''}<button class="bad" data-remove>Remove</button><button class="plain" data-close>Close</button></div></div>`;
   $('[data-close]', d).onclick = () => d.close();
   for (const b of d.querySelectorAll('[data-do]')) b.onclick = async () => { b.disabled = true; try { await api('app/' + id, 'POST', { action: b.dataset.do }); d.close(); refresh(); } catch (x) { $('.error', d).textContent = x.message; b.disabled = false; } };
+  if (f.media) $('[data-media]', d).onclick = () => { d.close(); location.hash = '#settings/media'; };
   $('[data-edit]', d).onclick = () => askEdit(id);
   $('[data-remove]', d).onclick = () => {
     d.innerHTML = `<form><h2>Remove ${esc(a.name)}?</h2><p>The app goes away. Its files stay, so you can install it again later and continue.${a.edited ? ' Your changes to its setup are not kept.' : ''}</p>

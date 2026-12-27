@@ -345,7 +345,7 @@ const closed = {
     const wake = !watched();
     lastViewer = Date.now();
     await Promise.all([wake ? poll() : null, pollEngine()]);
-    return { now: now.view(), alerts: alerts.brief(), backup: engine.backup, update: update(), safe: { ...engine.safe, locked: locked() }, engine: engine.online, jobs: engine.jobs, kept: engine.kept, name: config.name, timezone: config.timezone, storage: config.storage, version: VERSION, online: live.online, stats: live.online ? live.stats : null, history: live.history, sites: sites(), disks: disks(), addresses: lan(), hidden: config.hidden.length };
+    return { now: now.view(), alerts: alerts.brief(), backup: engine.backup, update: update(), safe: { ...engine.safe, locked: locked() }, names: engine.names || null, engine: engine.online, jobs: engine.jobs, later: config.later || [], appsAt: engine.apps.length ? Math.min(...engine.apps.map((a) => a.at || Date.now())) : 0, kept: engine.kept, name: config.name, timezone: config.timezone, storage: config.storage, version: VERSION, online: live.online, stats: live.online ? live.stats : null, history: live.history, sites: sites(), disks: disks(), addresses: lan(), hidden: config.hidden.length };
   },
   'GET catalog': async () => ({ ...LIST, apps: LIST.apps.map(({ id, name, group, what, mem, down, agree }) => ({ id, name, group, what, mem, down, agree })) }),
   'POST install': async (req, b) => {
@@ -395,6 +395,14 @@ const closed = {
     else if (b.action === 'restore') { await checkPassword(req, b.password, 'pw'); await askEngine('/restore', { id: b.id, copy: b.copy, files: config.storage }); } else throw new Bad('Bad request.');
     engine.at = 0; return { ok: true };
   },
+  'GET space': async () => askEngine('/space'),
+  'POST space': async (req, b) => { await checkPassword(req, b.password, 'pw'); if (!Array.isArray(b.items)) throw new Bad('Choose what to delete.'); const r = await askEngine('/space', { items: b.items }); engine.at = 0; return r; },
+  'POST updates': async () => { const r = await askEngine('/update-all'); engine.at = 0; return r; },
+  'POST later': async (req, b) => { if (!['apps', 'lock', 'backup', 'alerts'].includes(b.what)) throw new Bad('Bad request.'); config.later = [...new Set([...(config.later || []), b.what])]; save(CONFIG, config); return { ok: true }; },
+  'GET names': async () => askEngine('/names'),
+  'POST names': async (req, b) => { await askEngine('/names-set', { on: b.on === true }); await pollEngine(); return { ok: true }; },
+  'GET media': async () => askEngine('/media'),
+  'POST media': async (req, b) => { if (b.action === 'vpn') await checkPassword(req, b.password, 'pw'); const r = b.action && b.action !== 'connect' ? await askEngine('/media', { action: b.action, code: b.code, languages: b.languages, what: b.what, on: b.on, vpn: b.vpn, quality: b.quality }) : await askEngine('/connect'); engine.at = 0; return r; },
   'POST restart': async (req, b) => { await checkPassword(req, b.password, 'pw'); return askEngine('/restart'); },
   'GET first': async (req, b, head, id) => askEngine('/first', { id }),
   'DELETE job': async (req, b, head, id) => { engine.at = 0; return askEngine('/dismiss', { id }); },

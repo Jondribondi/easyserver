@@ -3,7 +3,10 @@ services:
     image: stirlingtools/stirling-pdf:latest-ultra-lite
     container_name: stirlingpdf
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
       SECURITY_ENABLELOGIN: "false"
     ports:
       - "${PORT}:8080"

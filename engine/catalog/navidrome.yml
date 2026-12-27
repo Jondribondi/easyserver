@@ -3,6 +3,7 @@ services:
     image: deluan/navidrome:latest
     container_name: navidrome
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     user: "${PUID}:${PGID}"
     environment:
       TZ: ${TZ}

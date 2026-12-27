@@ -111,7 +111,9 @@ async function sampleStatic() {
   state.cpu.model = ((/model name\s*:\s*(.+)/.exec(cpuinfo) || [])[1] || '').replace(/\((R|TM)\)|CPU|@.*$/g, '').replace(/\s+/g, ' ').trim();
   const rel = await quiet(path.join(HOST, 'etc/os-release')) || await quiet(path.join(HOST, 'usr/lib/os-release'));
   state.os = (/PRETTY_NAME="?([^"\n]+)/.exec(rel) || [])[1] || '';
-  state.timezone = (await quiet(path.join(HOST, 'etc/timezone'))).trim();
+  // Debian 13 has no /etc/timezone any more, only this link.
+  const zone = await fsp.readlink(path.join(HOST, 'etc/localtime')).catch(() => '');
+  state.timezone = zone.split('zoneinfo/')[1] || (await quiet(path.join(HOST, 'etc/timezone'))).trim();
   state.kernel = (await quiet(path.join(PROC, 'sys/kernel/osrelease'))).trim();
 }
 

@@ -25,7 +25,9 @@ button.main { background: var(--main); color: var(--onmain); border-color: var(-
 button.plain { background: transparent; border-color: transparent; color: var(--muted); }
 button.plain:hover, button.plain[aria-pressed=true] { color: var(--text); border-color: var(--line); }
 button:disabled { opacity: .55; cursor: progress; }
-input, select { width: 100%; background: var(--field); }
+input, select, textarea { width: 100%; background: var(--field); }
+dialog textarea { font: 14px/20px Consolas, ui-monospace, "DejaVu Sans Mono", monospace; color: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; resize: vertical; }
+[data-way]:not([hidden]) { display: grid; gap: 14px; }
 label { display: grid; gap: 6px; font-weight: 600; font-size: 15px; }
 label small, .hint { font-weight: 400; color: var(--muted); font-size: 15px; }
 code { font: 15px Consolas, ui-monospace, monospace; background: var(--track); padding: 2px 7px; border-radius: 6px; }
@@ -115,7 +117,7 @@ dialog:has(.diff) { width: min(760px, calc(100vw - 32px)); } dialog .note { back
 .todo h2 { font-size: 20px; line-height: 36px; } .todo .tag { margin-left: 12px; font: 600 14px/1 "Segoe UI", system-ui, sans-serif; color: var(--good); } .address a { font: 600 20px/1.4 Consolas, ui-monospace, monospace; overflow-wrap: anywhere; } a.button.main { background: var(--main); color: var(--onmain); border-color: var(--main); }
 @media (max-width: 640px) { .todo li { grid-template-columns: minmax(0, 1fr); padding: 18px; } }
 #sNote:empty, #sMore:empty { display: none; } #store .todo h2 { margin: 0; } dialog p.warn { color: var(--warn); font-weight: 600; } .todo a.button:not(.main) { background: transparent; color: var(--text); border: 1px solid var(--line); }
-.notes { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+.notes { margin: 0; padding-left: 22px; display: grid; gap: 6px; } .todo form { display: grid; gap: 14px; justify-items: start; width: 100%; max-width: 560px; } .todo form label, .todo fieldset { width: 100%; } .todo form.line { grid-template-columns: 1fr 1fr; } .todo form.line :is(.error, button) { grid-column: 1 / -1; } .todo form .error:empty { display: none; } .todo fieldset { margin-bottom: 8px; } #mNote:empty { display: none; } #mMore { align-items: center; } #mMore p { flex: 1 1 320px; } @media (max-width: 640px) { .todo form.line { grid-template-columns: 1fr; } }
 
 /* ---------- Appearance ---------- */
 .looks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 14px; } .looks legend { padding-bottom: 14px; }
@@ -136,7 +138,7 @@ dialog:has(.diff) { width: min(760px, calc(100vw - 32px)); } dialog .note { back
 [data-look=jarvis] :is(.box, .gauges, .app, .cards form, .cards article, .item, .set, .note, .todo li, .pick, .lookpick, .code-box, dialog) { border-radius: 8px; }
 [data-look=jarvis] :is(button, input, select, a.button) { border-radius: 6px; } [data-look=jarvis] .seg button { border-radius: 0; }
 [data-look=jarvis] :is(dialog, .buy) { background: #18191b; } [data-look=jarvis] dialog::backdrop { background: rgba(0, 0, 0, .7); } [data-look=jarvis] .top { background: rgba(13, 14, 15, .92); }
-[data-look=jarvis] :is(.app, .item, .set):hover { background: #2a2c30; border-color: #6b7076; } [data-look=jarvis] .brand img { filter: grayscale(1) brightness(1.2); }
+[data-look=jarvis] :is(.app, .item, .set):hover { background: #2a2c30; border-color: #6b7076; } [data-look=jarvis] :is(.brand img, .gate form > img) { filter: grayscale(1) brightness(1.2); }
 [data-look=jarvis] .app :is(img, .letter) { border-radius: 8px; }
 /* The gauges become dials */
 [data-look=jarvis] .gauge:has(.meter) { grid-template-columns: minmax(0, 1fr) 84px; column-gap: 14px; } [data-look=jarvis] .gauge:has(.meter) > :not(.meter) { grid-column: 1; }
@@ -160,3 +162,13 @@ dialog:has(.diff) { width: min(760px, calc(100vw - 32px)); } dialog .note { back
 [data-look=jarvis] :is(#parts a, .pad) { border-radius: 6px; } [data-look=jarvis] #parts a { font-weight: 400; }
 @media (max-width: 640px) { .row { padding: 14px 16px; } .row .from { min-width: 0; white-space: normal; max-width: 96px; } .pad { padding: 18px; } }
 #fQuiet { margin-top: 0; } .ticks.wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; } .tick small { display: block; }
+.sets { grid-auto-flow: dense; } #kinds { grid-column: 1 / -1; }
+
+/* Finish list and disk space */
+.tick-mark { flex: none; width: 28px; height: 28px; border: 2px solid var(--line); border-radius: 50%; display: grid; place-items: center; font-weight: 700; } .row.ok .tick-mark { background: var(--good); border-color: var(--good); color: var(--bg); } .row.ok b, .row.ok small, .count { color: var(--muted); } .row.ok { padding-block: 10px; }
+#finish .row button, .film .big { flex: none; } .film { cursor: pointer; font-weight: 400; } .film input { flex: none; width: 20px; height: 20px; min-height: 0; accent-color: var(--good); } .film .big { font-weight: 650; font-variant-numeric: tabular-nums; } b.good { color: var(--good); font-weight: 600; }
+#rBody { display: grid; gap: 18px; } .disk { display: grid; gap: 10px; } .pickers { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); gap: 14px; }
+.sum:not(:empty) { position: sticky; bottom: 12px; display: flex; align-items: center; gap: 12px; padding: 14px 20px; background: var(--box); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgb(0 0 0 / .25); } .sum p { flex: 1; margin: 0; }
+@media (max-width: 640px) { #finish .row { flex-wrap: wrap; } #finish .row > div { flex: 1 1 calc(100% - 60px); } #finish .row button:first-of-type { margin-left: auto; } }
+#finish .row > div, .film > div { flex: 1; min-width: 0; display: grid; gap: 2px; } .film p, #finish .row p { margin: 0; color: var(--muted); } #rBody .meter { width: 100%; }
+@media (max-width: 640px) { #finish .row.ok { flex-wrap: nowrap; } #finish .row:not(.ok) > div { flex: 1 1 calc(100% - 60px); } #finish .row { align-items: flex-start; } }

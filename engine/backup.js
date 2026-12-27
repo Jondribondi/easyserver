@@ -6,7 +6,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 module.exports = (e) => {
-  const { Say, plain, sleep, APPS, LIST, byId, parts, installed, info, setInfo, dirOf, onHost, docker, compose, readJson, save, readFiles, writeFiles, remember, understand, pagePort, envText, apply, choosePort, makeFolder, network, undo, lanAddress, UID, GID, SPEED } = e;
+  const { Say, plain, sleep, APPS, LIST, byId, parts, installed, info, setInfo, dirOf, onHost, docker, compose, readJson, save, readFiles, writeFiles, remember, understand, pagePort, envText, apply, choosePort, makeFolder, network, undo, lanAddress, UID, GID, SPEED, claim } = e;
   const FILE = path.join(APPS, '.backup.json');
   const RSYNC = (process.env.RSYNC_BIN || 'rsync').split('|');
   const MOUNTS = process.env.MOUNTINFO || '/proc/self/mountinfo';
@@ -112,7 +112,7 @@ module.exports = (e) => {
       job.step = 'Putting the copy back';
       await compose(id, ['stop'], 5);
       await rsync([path.join(from, 'files') + '/', onHost(is.DATA) + '/'], 'the disk of the apps');
-      remember(id); writeFiles(dirOf(id), f);
+      remember(id); writeFiles(dirOf(id), f); claim(id, is.DATA, Number(is.PUID || UID), Number(is.PGID || GID));
     } else {
       const DATA = `${job.files}/apps/${id}`, MEDIA = `${job.files}/media`, full = onHost(DATA);
       if (fs.existsSync(full) && fs.readdirSync(full).length) throw new Say(`There are still files of ${app.name} in ${DATA}. Install ${app.name} first, and then restore. That way those files are copied before they are replaced.`);
@@ -126,6 +126,7 @@ module.exports = (e) => {
         job.step = 'Putting the copy back';
         makeFolder(DATA, 'root'); if (app.media) { makeFolder(MEDIA, 'user'); for (const m of app.media) makeFolder(`${MEDIA}/${m}`, 'user'); }
         await rsync([path.join(from, 'files') + '/', full + '/'], 'the disk of the apps');
+        claim(id, DATA); // the copy can come from another server
         await network();
         job.step = 'Downloading'; await compose(id, ['pull', '--quiet'], 60);
       } catch (x) { await undo(id); throw x; }
@@ -154,7 +155,7 @@ module.exports = (e) => {
   }
   const brief = (busy) => { const c = conf(); return { on: c.on, folder: c.folder, last: c.last, busy: !!busy, step: busy ? busy.step : '', now: now.id, doing: now.step }; };
   return {
-    WORK: { backup, restore }, due, taken, begin, brief, ready: () => ready(conf()),
+    WORK: { backup, restore }, setEnv, connected: (files) => connected(files), isOn, due, taken, begin, brief, ready: () => ready(conf()),
     canRestore: (id, name) => { const c = conf(); ready(c); if (!NAME.test(String(name)) || !snaps(c.folder, id).some((x) => x.name === name)) throw new Say('That copy is not on the backup disk any more.'); },
     set: (b) => {
       if (!goodFolder(b.folder)) throw new Say('Choose a disk for the backup.');

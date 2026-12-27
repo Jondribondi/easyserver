@@ -16,6 +16,10 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version: 22 }
       - run: node test/site.mjs
+      - run: node test/media.mjs
+      - run: node test/vpn.mjs
+      - run: node test/space.mjs
+      - run: node test/move.mjs
       # The part that installs apps runs as root, also in real use, because it gives folders to the right owner.
       - run: sudo "$(which node)" test/apps.mjs
       - run: sudo "$(which node)" test/settings.mjs backup

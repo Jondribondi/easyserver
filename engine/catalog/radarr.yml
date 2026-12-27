@@ -3,16 +3,17 @@ services:
     image: lscr.io/linuxserver/radarr:latest
     container_name: radarr
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
       PUID: ${PUID}
       PGID: ${PGID}
+      UMASK: "002"
       TZ: ${TZ}
     ports:
       - "${PORT}:7878"
     volumes:
       - ${DATA}/config:/config
-      - ${MEDIA}/movies:/movies
-      - ${MEDIA}/downloads:/downloads
+      - ${MEDIA}:/media
     networks: [default, apps]
 
 networks:

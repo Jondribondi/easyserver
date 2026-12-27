@@ -1,0 +1,60 @@
+# qBittorrent has no network of its own here. All it can use is the network of the VPN part,
+# and that part lets nothing out when the VPN is not connected.
+services:
+  vpn:
+    image: qmcgaw/gluetun:v3
+    container_name: qbittorrent-vpn
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    environment:
+      TZ: ${TZ}
+      VPN_SERVICE_PROVIDER: ${VPN_PROVIDER}
+      VPN_TYPE: ${VPN_KIND}
+      WIREGUARD_PRIVATE_KEY: ${VPN_KEY}
+      WIREGUARD_PUBLIC_KEY: ${VPN_SERVER_KEY}
+      WIREGUARD_PRESHARED_KEY: ${VPN_SHARED_KEY}
+      WIREGUARD_ADDRESSES: ${VPN_ADDRESS}
+      WIREGUARD_ENDPOINT_IP: ${VPN_SERVER}
+      WIREGUARD_ENDPOINT_PORT: ${VPN_SERVER_PORT}
+      OPENVPN_USER: ${VPN_USER}
+      OPENVPN_PASSWORD: ${VPN_PASSWORD}
+      SERVER_COUNTRIES: ${VPN_COUNTRY}
+      SERVER_REGIONS: ${VPN_REGION}
+    healthcheck:
+      test: ["CMD-SHELL", "/gluetun-entrypoint healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    ports:
+      - "${PORT}:${PORT}"
+    networks:
+      apps:
+        aliases: [qbittorrent]
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    restart: unless-stopped
+    network_mode: "service:vpn"
+    depends_on:
+      vpn:
+        condition: service_healthy
+        restart: true
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      UMASK: "002"
+      TZ: ${TZ}
+      WEBUI_PORT: ${PORT}
+    volumes:
+      - ${DATA}/config:/config
+      - ${MEDIA}:/media
+      - ${MEDIA}/downloads:/downloads
+
+networks:
+  apps:
+    name: easyserver-apps
+    external: true

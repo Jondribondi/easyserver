@@ -3,6 +3,8 @@ services:
     image: nodered/node-red:latest
     container_name: nodered
     restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    security_opt: ["no-new-privileges:true"]
     environment:
       TZ: ${TZ}
     ports:

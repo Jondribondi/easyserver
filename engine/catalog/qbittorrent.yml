@@ -3,9 +3,11 @@ services:
     image: lscr.io/linuxserver/qbittorrent:latest
     container_name: qbittorrent
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
       PUID: ${PUID}
       PGID: ${PGID}
+      UMASK: "002"
       TZ: ${TZ}
       WEBUI_PORT: ${PORT}
     ports:
@@ -14,6 +16,7 @@ services:
       - "6881:6881/udp"
     volumes:
       - ${DATA}/config:/config
+      - ${MEDIA}:/media
       - ${MEDIA}/downloads:/downloads
     networks: [default, apps]
 

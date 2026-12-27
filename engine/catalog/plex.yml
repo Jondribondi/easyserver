@@ -3,10 +3,12 @@ services:
     image: lscr.io/linuxserver/plex:latest
     container_name: plex
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     network_mode: host
     environment:
       PUID: ${PUID}
       PGID: ${PGID}
+      UMASK: "002"
       TZ: ${TZ}
       VERSION: docker
     volumes:

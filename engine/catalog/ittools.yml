@@ -3,6 +3,7 @@ services:
     image: corentinth/it-tools:latest
     container_name: ittools
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     ports:
       - "${PORT}:80"
     networks: [default, apps]

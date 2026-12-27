@@ -3,6 +3,7 @@ services:
     image: ghcr.io/mealie-recipes/mealie:latest
     container_name: mealie
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
       TZ: ${TZ}
       PUID: ${PUID}

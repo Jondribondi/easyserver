@@ -3,6 +3,7 @@ services:
     image: jellyfin/jellyfin:latest
     container_name: jellyfin
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     user: "${PUID}:${PGID}"
     environment:
       TZ: ${TZ}

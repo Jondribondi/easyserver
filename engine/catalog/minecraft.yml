@@ -3,6 +3,7 @@ services:
     image: itzg/minecraft-server:latest
     container_name: minecraft
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
       EULA: "TRUE"
       TYPE: VANILLA

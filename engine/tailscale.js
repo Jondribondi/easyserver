@@ -6,7 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const IMAGE = 'tailscale/tailscale:stable';
-module.exports = ({ docker, Say, plain, sleep, APPS, HOST, RUN, OWN_PORT, LIST, installed, portsOf }) => {
+module.exports = ({ docker, Say, plain, sleep, APPS, HOST, RUN, OWN_PORT, LIST, installed, portsOf, more }) => {
   const DIR = path.join(APPS, '.tailscale'); // the same path inside and outside
   const LOCK = path.join(RUN, 'locked');
   const CONF = path.join(DIR, 'easyserver.json');
@@ -67,7 +67,7 @@ ${own ? '' : `  tailscale:
   // ---------- Which ports are closed ----------
   const isOpen = (id) => { const o = (conf() || {}).open || {}; return o[id] ?? !!byId.get(id).home; };
   async function closedList() {
-    const out = new Set(['site ' + OWN_PORT]);
+    const out = new Set(['site ' + OWN_PORT, ...more()]);
     for (const id of installed()) if (!isOpen(id)) for (const p of await portsOf(id)) out.add(p);
     return [...out].join('\n') + '\n';
   }

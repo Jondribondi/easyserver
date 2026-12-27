@@ -3,6 +3,7 @@ services:
     image: ghcr.io/home-assistant/home-assistant:stable
     container_name: homeassistant
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     network_mode: host
     environment:
       TZ: ${TZ}

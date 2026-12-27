@@ -12,6 +12,10 @@ sudo easyserver update      get the newest version
 sudo easyserver restart     restart the site (your apps keep running)
 sudo easyserver logs        show the last messages
 sudo easyserver unlock      open the site and apps to your home network again
+sudo easyserver export [FILE]       everything in one file: apps, their files, settings and password
+sudo easyserver import FILE         put such a file on this server
+sudo easyserver move NAME@ADDRESS   take everything to another server
+sudo easyserver apps-user           let older apps run as a user without rights
 sudo easyserver uninstall   remove EasyServer (your apps and files stay)
 TXT
 }
@@ -25,6 +29,9 @@ tail_ip() { docker exec easyserver-tailscale tailscale ip -4 2>/dev/null | head 
 if locked; then t="$(tail_ip)"; address="http://${t:-ITS-TAILSCALE-ADDRESS}:$port (locked: only through Tailscale)"; fi
 # The guard sees within seconds that the file is gone. A fresh start does the same if it was stuck.
 unlock() { rm -f "$DIR/run/locked"; docker restart -t 3 easyserver-guard >/dev/null 2>&1 || true; sleep 3; }
+engine() { docker exec easyserver-engine node /app/ask.js "$@"; }
+storage() { local s; s="$(sed -n 's/^ *"storage": *"\(\/[^"]*\)".*/\1/p' "$DIR/data/config.json" 2>/dev/null | head -1)"; echo "${s:-/srv/easyserver}"; }
+yes() { local a; read -rp "$1 (yes/no) " a; [ "$a" = yes ] || [ "$a" = y ]; }
 dc() { docker compose --project-directory "$DIR" "$@"; }
 
 case "$1" in
@@ -62,11 +69,74 @@ case "$1" in
   unlock)
     if ! locked; then echo "It is not locked: $address"; exit 0; fi
     unlock; echo "Open to your home network again: http://$(hostname -I 2>/dev/null | awk '{print $1}'):$port" ;;
+  export)
+    file="${2:-easyserver-$(hostname)-$(date +%F).tar.gz}"; case "$file" in *.tar.gz) ;; *) file="$file.tar.gz" ;; esac
+    file="$(realpath -m "$file")"
+    echo "Your apps are off while this runs. Big apps, such as Immich with many photos, take longer."
+    engine pack "$file" "$(storage)" || exit 1
+    echo; echo "Ready: $file ($(du -h "$file" | cut -f1))"
+    echo "Keep it safe: there are passwords in it. Films and music are not in it." ;;
+  import)
+    [ -n "${2:-}" ] || { echo "Which file?  sudo easyserver import FILE"; exit 1; }
+    file="$(realpath -m "$2")"; [ -f "$file" ] || { echo "There is no file $file"; exit 1; }
+    if [ -f "$DIR/data/auth.json" ] && [ "${3:-}" != --yes ]; then yes "The settings and password of this EasyServer are replaced by those in the file. Go on?" || { echo "Nothing was changed."; exit 2; }; fi
+    rc=0; engine unpack "$file" || rc=$?
+    [ "$rc" != 1 ] || exit 1
+    dc up -d --force-recreate web >/dev/null 2>&1
+    printf '%s/media\n' "$(storage)" > "$DIR/media-folder"
+    echo; if [ "$rc" = 0 ]; then echo "Ready. Open $address and sign in with the password from the old server."; else echo "The rest is ready. Open $address and look at the apps named above."; fi
+    echo "Tailscale and the backup disk are not taken along. Choose them again in Settings." ;;
+  move)
+    to="${2:-}"; case "$to" in ?*@?*) ;; *) echo "Where to?  sudo easyserver move NAME@ADDRESS   such as anna@192.168.1.30"; exit 1 ;; esac
+    case "$to" in -*|*[!a-zA-Z0-9@._:-]*) echo "That address is not right."; exit 1 ;; esac
+    command -v ssh >/dev/null || { echo "This needs ssh. Install it with:  sudo apt install openssh-client"; exit 1; }
+    tmp="$(mktemp -d "$DIR/moving.XXXXXX")"; me=(); if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then chown "$SUDO_USER" "$tmp"; me=(sudo -u "$SUDO_USER" -H); fi # with the keys of the person, not of root
+    ctl=(-o "ControlPath=$tmp/ssh"); there() { "${me[@]}" ssh "${ctl[@]}" "$@"; }
+    big="$DIR/moving.tar.gz" # not in /tmp, which can be in memory
+    trap '"${me[@]}" ssh "${ctl[@]}" -O exit "$to" >/dev/null 2>&1 || true; rm -rf "$tmp" "$big"' EXIT
+    echo "1. Connecting to $to"
+    there -M -N -f -o ConnectTimeout=15 "$to" || { echo "No connection. Is the address right, and is the other server on?"; exit 1; }
+    has="$(there "$to" 'cat /opt/easyserver/app/VERSION 2>/dev/null' || true)"
+    [ -n "$has" ] || { echo "EasyServer is not on that server yet. Install it there first, and then run this again."; exit 1; }
+    if there "$to" 'ls /srv/easyserver/apps 2>/dev/null' | grep -q .; then echo "Note: that server already has files of apps. If they are in the way, you will hear it below."; fi
+    echo "2. Packing. Your apps here are off while this runs."
+    rm -f "$big"; engine pack "$big" "$(storage)" || exit 1
+    echo "3. Sending $(du -h "$big" | cut -f1)"
+    mv "$big" "$tmp/easyserver-moving.tar.gz"; if [ -n "${SUDO_USER:-}" ]; then chown "$SUDO_USER" "$tmp/easyserver-moving.tar.gz"; fi
+    "${me[@]}" scp -q "${ctl[@]}" "$tmp/easyserver-moving.tar.gz" "$to:easyserver-moving.tar.gz" || { echo "Sending failed. Is the other disk full?"; exit 1; }
+    rm -f "$tmp/easyserver-moving.tar.gz"
+    echo "4. Unpacking on the new server. It can ask for your password there."
+    rc=0; there -t "$to" 'sudo easyserver import easyserver-moving.tar.gz; r=$?; rm -f easyserver-moving.tar.gz; exit $r' || rc=$?
+    [ "$rc" = 0 ] || { echo "The new server did not take it. This server is as it was."; exit 1; }
+    media="$(storage)/media"
+    if [ -d "$media" ] && [ -n "$(find "$media" -type f ! -name .keep -print -quit)" ] && yes "5. Also copy your films, series and music ($(du -sh "$media" | cut -f1))?"; then
+      # A new connection: only that one knows that this person may write in the media folder now.
+      there -O exit "$to" >/dev/null 2>&1 || true
+      bash "$0" move-media "$to" || exit 1
+    fi
+    echo; echo "Done. Nothing was removed here, and the apps here are on again."
+    echo "Look if everything works on the new server. Then switch this one off, so they do not both do the same work." ;;
+  move-media)
+    to="${2:-}"; case "$to" in -*|*[!a-zA-Z0-9@._:-]*|"") echo "Where to?  sudo easyserver move-media NAME@ADDRESS"; exit 1 ;; esac
+    me=(); if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then me=(sudo -u "$SUDO_USER" -H); fi
+    echo "Copying films, series and music. Files that are there already are skipped, so you can always run this again."
+    # Only files, so folders that exist there keep their owner. The apps must be able to add subtitles later.
+    cd "$(storage)/media"; find . -type f ! -name .keep -print0 | tar --null -T - -cf - | "${me[@]}" ssh -o ConnectTimeout=15 "$to" 'umask 002; tar -C "$(cat /opt/easyserver/media-folder)" -xf - --skip-old-files --no-same-owner --no-same-permissions' || { echo "Copying stopped. To go on:  sudo easyserver move-media $to"; exit 1; }
+    echo "Copied." ;;
+  apps-user)
+    old="$(sed -n 's/^ *ES_UID: "\([0-9]*\)"$/\1/p' "$DIR/docker-compose.yml")"; new="$(id -u easyserver-apps)" group="$(id -g easyserver-apps)"
+    if [ "$old" != "$new" ]; then
+      yes "Your apps go off for a moment, and get a user of their own that has no rights on this server. Go on?" || exit 0
+      if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then usermod -aG easyserver-apps "$SUDO_USER"; fi
+      sed -i "s/^\( *ES_UID: \)\"[0-9]*\"$/\1\"$new\"/; s/^\( *ES_GID: \)\"[0-9]*\"$/\1\"$group\"/" "$DIR/docker-compose.yml"
+      dc up -d engine >/dev/null 2>&1; sleep 4
+    fi
+    engine settle && echo "Your apps run as easyserver-apps." ;;
   uninstall)
     read -rp "Remove EasyServer? Your apps and their files stay. Its Tailscale connection stops, and the apps open to your home network. Type yes: " a
     [ "$a" = yes ] || { echo "Nothing was removed."; exit 0; }
     if locked; then unlock; fi
-    docker rm -f easyserver-guard easyserver-tailscale >/dev/null 2>&1 || true
+    docker rm -f easyserver-guard easyserver-tailscale easyserver-names easyserver-traefik >/dev/null 2>&1 || true
     systemctl disable --now easyserver-update.path easyserver-restart.path >/dev/null 2>&1 || true
     rm -f "$ROOT"/etc/systemd/system/easyserver-{update,restart}.{path,service}; systemctl daemon-reload >/dev/null 2>&1 || true
     dc down >/dev/null 2>&1

@@ -5,8 +5,13 @@ here="$(cd "$(dirname "$0")" && pwd)"; src="$here/.."
 T="$(mktemp -d)"; bad=0
 mkdir -p "$T/bin" "$T/state"
 fake() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$T/bin/$1"; chmod +x "$T/bin/$1"; }
-fake id 'case "$*" in "-u") echo ${FAKE_UID:-0};; "easyserver") [ -f $S/user ];; *) echo 990;; esac'
-fake useradd 'touch $S/user'
+fake id 'case "$*" in "-u") echo ${FAKE_UID:-0};; "easyserver"|"easyserver-apps") [ -f $S/user ];; *) echo 990;; esac'
+fake useradd 'echo "useradd $*" >> $S/log; touch $S/user'
+fake usermod 'echo "usermod $*" >> $S/log'
+fake sudo 'while [ "$1" != ssh ] && [ "$1" != scp ] && [ $# -gt 0 ]; do shift; done; exec "$@"'
+# The pretend other server: a folder, and "has" says if EasyServer is there.
+fake ssh 'echo "ssh $*" >> $S/log; case "$*" in *VERSION*) cat $S/has 2>/dev/null;; *"easyserver import"*) exit ${IMPORT:-0};; *media-folder*) cat > $S/films;; esac; exit 0'
+fake scp 'echo "scp $*" >> $S/log'
 fake chown 'exit 0'
 fake uname 'echo ${FAKE_ARCH:-x86_64}'
 fake hostname 'echo "192.168.1.20 172.17.0.1"'
@@ -29,6 +34,8 @@ case "$*" in
   info|"compose version"|pull*|build*) exit 0 ;;
   compose*up*) dir="$3"; rm -f $S/up; grep -q broken "$dir/app/VERSION" || sed -n 's/.*ES_PORT: "\(.*\)"/\1/p' "$dir/docker-compose.yml" > $S/up; exit 0 ;;
   compose*down*) rm -f $S/up ;;
+  exec*pack*) for x in "$@"; do case "$x" in *.tar.gz) echo packed > "$x";; esac; done ;;
+  exec*) exit 0 ;;
   inspect*) echo running ;;
   logs*) echo "pretend error" ;;
 esac
@@ -80,6 +87,18 @@ printf 'echo "It \\"broke\\" here."; exit 1\n' > "$O/app/get.sh"; es update-from
 echo "$keep" > "$O/app/VERSION"; rm -f "$O/run/update.json"
 sed -i 's/ES_UID: "[0-9]*"/ES_UID: "1234"/' "$O/docker-compose.yml"; run; is "an update keeps the owner of the files" 'grep -q "ES_UID: \"1234\"" "$O/docker-compose.yml"'
 is "status" 'es status | grep -q "site answers: http://192.168.1.20:8801"'
+is "apps get a user that cannot sign in" 'grep -q "useradd.*nologin easyserver-apps\|useradd.*nologin easyserver$" "$S/log" && grep -q "ES_GID" "$O/docker-compose.yml"'
+SUDO_USER=anna run; is "whoever installs can open the media folder" 'grep -q "usermod -aG easyserver-apps anna" "$S/log"'
+printf '{\n  "storage": "%s"\n}\n' "$T/disk/easyserver" > "$O/data/config.json"; mkdir -p "$T/disk/easyserver/media/movies"
+(cd "$T"; es export box > /dev/null); is "export makes one file" '[ -s "$T/box.tar.gz" ] && grep -q "ask.js pack $T/box.tar.gz $T/disk/easyserver" "$S/log"'
+is "import asks first" 'echo no | es import "$T/box.tar.gz" | grep -q "Nothing was changed" && ! grep -q "ask.js unpack" "$S/log"'
+is "import tells how to go on" 'echo yes | es import "$T/box.tar.gz" | grep -q "password from the old server" && grep -q "ask.js unpack $T/box.tar.gz" "$S/log"'
+is "import wants a file" 'es import /no/such | grep -q "There is no file"'
+is "move wants an address" 'es move | grep -q "Where to" && es move "a@b;reboot" | grep -q "not right" && es move "-oProxyCommand=x@y" | grep -q "not right"'
+is "move needs EasyServer over there" 'es move anna@new | grep -q "not on that server yet"'
+echo 0.6.1 > "$S/has"; is "move sends one file and takes it away here" 'es move anna@new </dev/null | grep -q "^Done" && grep -q "scp.*anna@new:easyserver-moving.tar.gz" "$S/log" && [ ! -e "$O/moving.tar.gz" ]'
+is "move says when the other one refuses" 'IMPORT=1 es move anna@new | grep -q "did not take it"'
+echo film > "$T/disk/easyserver/media/movies/a.mkv"; is "films go only when asked" 'rm -f "$S/films"; echo no | es move anna@new | grep -q "^Done" && [ ! -e "$S/films" ] && echo yes | es move anna@new | grep -q "Copied" && tar -tf "$S/films" | grep -q a.mkv'
 said="$(es password)"; is "password gives a code" '[ -s "$O/data/setup-code" ] && grep -q "$(cat "$O/data/setup-code")" <<<"$said"'
 is "code shows the same code" 'es code | grep -q "$(cat "$O/data/setup-code")"'
 mkdir -p "$O/run"; echo "site 8801" > "$O/run/locked"; is "status says that it is locked" 'es status | grep -q "locked: only through Tailscale"'

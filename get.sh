@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Downloads the newest EasyServer, checks the download, and installs it.
-#   curl -fsSL https://github.com/Jondribondi/easyserver/releases/latest/download/get.sh | sudo bash
+#   wget -qO- https://github.com/Jondribondi/easyserver/releases/latest/download/get.sh | sudo bash
 # Everything is inside main(), so a half download of this file does nothing.
 set -euo pipefail
 main() {
