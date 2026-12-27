@@ -1,6 +1,13 @@
 // A pretend docker command: node fake-docker.mjs FOLDER args...  FOLDER/fail holds "pull TEXT" or "up TEXT" to make it fail.
 import fs from 'node:fs'; import path from 'node:path';
-const [D, ...a] = process.argv.slice(2), f = path.join(D, 'cli.json'), s = (() => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return { containers: [], networks: [] }; } })();
+const [D, ...a] = process.argv.slice(2), f = path.join(D, 'cli.json');
+// Apps can be stopped and started side by side, so the commands that change something take turns.
+if ((a[0] === 'compose' && /^(up|stop|down)$/.test(a[5])) || /^(start|restart|network)$/.test(a[0])) {
+  const lock = f + '.lock', nap = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  for (let i = 0; ; i++) try { fs.mkdirSync(lock); break; } catch (e) { if (i > 1000) throw e; nap(); }
+  process.on('exit', () => { try { fs.rmdirSync(lock); } catch { /* the test is over */ } });
+}
+const s = (() => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return { containers: [], networks: [] }; } })();
 const save = () => { fs.writeFileSync(f + '.t', JSON.stringify(s)); for (let i = 0; ; i++) try { fs.renameSync(f + '.t', f); break; } catch (e) { if (i > 100) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); } /* Windows locks a file while it is being read */ }, wait = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.appendFileSync(path.join(D, 'docker.log'), a.join(' ') + '\n');
 const die = (m) => { console.error(m); process.exit(1); };

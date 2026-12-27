@@ -31,10 +31,10 @@ const box = async (name) => {
   fs.mkdirSync(D + '/host/tmp', { recursive: true }); fs.mkdirSync(path.join(D, 'host', D), { recursive: true });
   const data = path.join(D, 'host', D, 'data'); fs.mkdirSync(data); return { D, ask, quiet, move, data, state: () => JSON.parse(read(D + '/cli.json')).containers.map((c) => c.name + ':' + c.State).sort().join() };
 };
-let a, b;
+let a, b, r0;
 try {
   a = await box('a'); b = await box('b'); const files = '/mnt/media/easyserver', F = path.join(a.D, 'host', files, 'apps');
-  await a.ask('/install', { ids: ['navidrome', 'mealie', 'nextcloud'], files, timezone: 'UTC' }); await a.quiet();
+  r0 = await a.ask('/install', { ids: ['navidrome', 'mealie', 'nextcloud'], files, timezone: 'UTC' }); const put = await a.quiet(); is('three apps for the test', r0.s === 200 && put.length === 3 && put.every((x) => x.state === 'done'), JSON.stringify([r0.j, put]));
   fs.writeFileSync(F + '/mealie/data/recipes.db', 'pancakes'); fs.mkdirSync(F + '/navidrome/data/deep/er', { recursive: true }); fs.writeFileSync(F + '/navidrome/data/deep/er/x y', 'song'); fs.symlinkSync('recipes.db', F + '/mealie/data/link');
   fs.writeFileSync(a.data + '/config.json', JSON.stringify({ name: 'Old box', storage: files })); fs.writeFileSync(a.data + '/auth.json', '{"old":1}'); fs.writeFileSync(a.data + '/setup-code', 'NO'); fs.writeFileSync(b.data + '/auth.json', '{"new":1}');
   await a.ask('/do', { id: 'navidrome', action: 'stop' }); await a.quiet(); const before = a.state();
