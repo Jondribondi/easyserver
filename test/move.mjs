@@ -41,7 +41,7 @@ try {
   let r = await a.move({ action: 'pack', file: '/nowhere/x.tar.gz', files }); is('a wrong folder is told', /folder does not exist/.test(r), r);
   r = await a.move({ action: 'pack', file: '/tmp/x.tar.gz', files }); const file = a.D + '/host/tmp/x.tar.gz';
   is('everything goes into one file', r === '' && fs.existsSync(file), r); is('only the owner can read it', (fs.statSync(file).mode & 0o777) === 0o600); is('the apps are as they were', a.state() === before, a.state());
-  is('nothing is left behind', !fs.existsSync(a.D + '/apps/.stage') && !fs.existsSync(a.D + '/apps/.moving.json') && fs.readdirSync(a.D + '/host/tmp').join() === 'x.tar.gz');
+  is('nothing is left behind', !fs.existsSync(a.D + '/apps/.stage') && !fs.existsSync(a.D + '/apps/.moving.json') && fs.readdirSync(a.D + '/host/tmp').filter((x) => x !== path.basename(a.D)).join() === 'x.tar.gz', fs.readdirSync(a.D + '/host/tmp').join());
   r = await a.move({ action: 'pack', file: '/tmp/x.tar.gz', files }); is('a file is never replaced', /already a file/.test(r), r);
   r = await a.move({ action: 'unpack', file: '/tmp/x.tar.gz' }); is('a server with apps refuses', /already has apps/.test(r), r);
   fs.writeFileSync(b.D + '/host/tmp/bad.tar.gz', 'hello'); r = await b.move({ action: 'unpack', file: '/tmp/bad.tar.gz' }); is('a strange file is refused', /damaged|not a file/.test(r), r);
