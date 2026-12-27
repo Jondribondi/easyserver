@@ -178,8 +178,9 @@ function mistake(raw) {
   return at('Docker says: ' + m.replace(/^(?:failed to parse|validating) \S+: /, '').slice(0, 300));
 }
 const hostPorts = (c) => Object.values(c.services || {}).flatMap((s) => (s.ports || []).flatMap((p) => { const [a, b = a] = String(p.published || '').split('-').map(Number); return a && p.protocol !== 'udp' && !/^127\./.test(p.host_ip || '') ? Array.from({ length: Math.min(b - a, 100) + 1 }, (_, i) => a + i) : []; }));
+let drafts = 0; // a folder for each look, because two can happen at once
 async function understand(id, f) {
-  const dir = path.join(dirOf(id), 'draft');
+  const dir = path.join(dirOf(id), `draft-${++drafts}`);
   writeFiles(dir, f);
   try { const r = await compose(id, ['-f', path.join(dir, FILES[0]), '--env-file', path.join(dir, FILES[1]), 'config', '--format', 'json'], 1, true); return { config: JSON.parse(r.out), warn: r.err }; } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
@@ -607,7 +608,7 @@ const server = http.createServer((req, res) => {
 (async () => {
   // The server was switched off in the middle of an install: clean up, so it can be tried again.
   for (const id of installed()) {
-    fs.rmSync(path.join(dirOf(id), 'draft'), { recursive: true, force: true });
+    for (const n of fs.readdirSync(dirOf(id))) if (/^draft(-\d+)?$/.test(n)) fs.rmSync(path.join(dirOf(id), n), { recursive: true, force: true });
     if (info(id).state !== 'installing') continue;
     await undo(id).catch((e) => console.error(id, e.message));
     jobs.push({ id, action: 'install', state: 'failed', step: '', error: 'The installation was interrupted. Try again.' });

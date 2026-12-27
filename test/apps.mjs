@@ -77,7 +77,7 @@ try {
   is('names of other containers are refused', /already a container with the name jellyfin/.test(errs(await chk('navidrome', { ...f, yml: f.yml.replace('\nnetworks:\n  default', '  x:\n    image: x\n    container_name: jellyfin\n\nnetworks:\n  default') }))));
   is('a busy port is refused', /Port 8096 is already used/.test(errs(await chk('navidrome', { ...f, env: f.env.replace(/PORT='\d+'/, "PORT='8096'") }))) && /Port 8097 is already/.test(errs(await chk('navidrome', { ...f, env: f.env.replace(/PORT='\d+'/, "PORT='8097'") }))));
   e = await chk('navidrome', { ...f, yml: f.yml.replace('      - ${DATA}/data:/data\n', '      - /var/run/docker.sock:/var/run/docker.sock\n').replace('    restart:', '    privileged: true\n    restart:') }); is('risky changes give a warning', !e.errors.length && e.warnings.length === 3, JSON.stringify(e));
-  is('checking changes nothing', (await open('navidrome')).base === f.base && !fs.existsSync(D + '/apps/navidrome/draft'));
+  is('checking changes nothing', (await open('navidrome')).base === f.base && !fs.readdirSync(D + '/apps/navidrome').some((x) => x.startsWith('draft')));
   is('a wrong file cannot be saved', (await write('navidrome', { ...f, yml: 'x' })).s === 400);
   let g = { ...f, env: f.env.replace(/PORT='\d+'/, "PORT='4555'"), yml: f.yml + '# mine\n' }; r = await write('navidrome', g); j = await finish('navidrome'); r = await ask('state'); let s2 = r.j.sites.find((x) => x.app === 'navidrome');
   is('a change is saved, and the link moves to the new port', j.state === 'done' && s2.port === 4555 && s2.edited, JSON.stringify([j, s2])); is('two windows cannot overwrite each other', /another window/.test((await write('navidrome', { ...g, yml: g.yml + '# two\n' })).j.error));
@@ -87,6 +87,7 @@ try {
   await ask('app/navidrome', 'POST', { action: 'undo' }); j = await finish('navidrome'); h = await open('navidrome'); s2 = (await ask('state')).j.sites.find((x) => x.app === 'navidrome'); is('undo brings the first setup back', h.yml === f.yml && h.env === f.env && s2.port === 4533 && !s2.edited && h.history.length === 0, JSON.stringify([j, s2]));
   is('undo without an earlier setup says so', (await ask('app/navidrome', 'POST', { action: 'undo' })).s === 200 && /no earlier/.test((await finish('navidrome')).error));
 
+  g = await open('navidrome'); r = await Promise.all([1, 2, 3, 4].map(() => ask('check/navidrome', 'POST', { yml: g.yml, env: g.env, password: PW }))); is('four checks at once do not disturb each other', r.every((x) => x.s === 200 && !x.j.errors.length), JSON.stringify(r.map((x) => x.b).slice(0, 3))); is('and leave nothing', !fs.readdirSync(D + '/apps/navidrome').some((x) => x.startsWith('draft')));
   await install(['sonarr']); await wait(350); fs.writeFileSync(D + '/restart-engine', ''); await wait(1500); j = await finish('sonarr'); is('an interrupted install is cleaned up', /interrupted/.test((j || {}).error) && !fs.existsSync(D + '/apps/sonarr') && !has('apps/sonarr'), JSON.stringify(j));
   is('apps are known after a restart', (await ask('state')).j.sites.some((x) => x.app === 'jellyfin')); await install(['sonarr']); is('and it installs after that', (await finish('sonarr')).state === 'done');
 
